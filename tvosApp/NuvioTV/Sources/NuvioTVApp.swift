@@ -13551,6 +13551,9 @@ struct TVHomeView: View {
                     focusedSectionId = section.id
                     if changedRow {
                         focusedRowIndex = index
+                        // Before the scroll, as for a catalog row's card below.
+                        noteCardFocusEcho(cardKey)
+                        settleFolderFocus(folder, in: section.id)
                         if suppressReturnFocusAnimations || pendingInitialFocusCardKey != nil {
                             scrollViewportImmediately(
                                 proxy: verticalScrollProxy,
@@ -13575,9 +13578,9 @@ struct TVHomeView: View {
                             sectionID: section.id,
                             anchor: .top
                         )
+                        noteCardFocusEcho(cardKey)
+                        settleFolderFocus(folder, in: section.id)
                     }
-                    noteCardFocusEcho(cardKey)
-                    settleFolderFocus(folder, in: section.id)
                 },
                 onBlur: { folder in
                     noteRowCardBlur(TVHomeCardIdentity.folderKey(rowID: section.id, folder: folder))
@@ -13664,6 +13667,12 @@ struct TVHomeView: View {
                     focusedSectionId = section.id
                     if changedRow {
                         focusedRowIndex = index
+                        // All of Home's state before the scroll. Written after it, the settled
+                        // row reached SwiftUI as a second update, behind the scroll's own, and
+                        // Home's body ran twice at each move to another row.
+                        noteCardFocusEcho(cardKey)
+                        settleCatalogFocus(on: meta, in: section.id)
+                        scheduleLandscapeFocus(cardKey: cardKey)
                         if suppressReturnFocusAnimations || pendingInitialFocusCardKey != nil {
                             scrollViewportImmediately(
                                 proxy: verticalScrollProxy,
@@ -13690,10 +13699,10 @@ struct TVHomeView: View {
                             sectionID: section.id,
                             anchor: .top
                         )
+                        noteCardFocusEcho(cardKey)
+                        settleCatalogFocus(on: meta, in: section.id)
+                        scheduleLandscapeFocus(cardKey: cardKey)
                     }
-                    noteCardFocusEcho(cardKey)
-                    settleCatalogFocus(on: meta, in: section.id)
-                    scheduleLandscapeFocus(cardKey: cardKey)
                     TVHomeDebugTrace.log(
                         "home.focus.end section=\(section.id) meta=\(meta.id) ms=\(TVHomeDebugTrace.elapsedMilliseconds(since: focusStarted))"
                     )
