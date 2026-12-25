@@ -3118,6 +3118,34 @@ final class HomeLayoutSettingsTests: XCTestCase {
         )
     }
 
+    func testHeroSettleRemainingNanosecondsCountsFromTheFocusEvent() {
+        let settle: UInt64 = 300_000_000
+        XCTAssertEqual(
+            TVHomePrefetchPlanner.remainingHeroSettleNanoseconds(since: 100.0, now: 100.0, settle: settle),
+            300_000_000
+        )
+        XCTAssertEqual(
+            TVHomePrefetchPlanner.remainingHeroSettleNanoseconds(since: 100.0, now: 100.125, settle: settle),
+            175_000_000
+        )
+        XCTAssertEqual(
+            TVHomePrefetchPlanner.remainingHeroSettleNanoseconds(since: 100.0, now: 100.25, settle: 250_000_000),
+            0
+        )
+        XCTAssertEqual(
+            TVHomePrefetchPlanner.remainingHeroSettleNanoseconds(since: 100.0, now: 100.75, settle: settle),
+            0
+        )
+        XCTAssertEqual(
+            TVHomePrefetchPlanner.remainingHeroSettleNanoseconds(since: 100.0, now: 99.5, settle: settle),
+            300_000_000
+        )
+        XCTAssertEqual(
+            TVHomePrefetchPlanner.remainingHeroSettleNanoseconds(since: 100.0, now: 100.125, settle: 0),
+            0
+        )
+    }
+
     func testShouldWarmRemoteMetadataSkipsSyntheticAndAnimeIDs() {
         XCTAssertFalse(TVHomePrefetchPlanner.shouldWarmRemoteMetadata(
             for: NuvioMeta(id: "jellyfin-srv-123", name: "Local Movie", type: "movie")

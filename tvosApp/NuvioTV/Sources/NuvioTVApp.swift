@@ -8273,6 +8273,18 @@ enum TVHomePrefetchPlanner {
         return UInt64((deadline - now) * 1_000_000_000)
     }
 
+    /// What is left of the hero settle delay, counted from the focus event: the settle task
+    /// first runs late when the main thread is busy after a row change.
+    static func remainingHeroSettleNanoseconds(
+        since focusedAt: CFTimeInterval,
+        now: CFTimeInterval,
+        settle: UInt64
+    ) -> UInt64 {
+        guard now > focusedAt else { return settle }
+        let elapsed = UInt64((now - focusedAt) * 1_000_000_000)
+        return elapsed < settle ? settle - elapsed : 0
+    }
+
     static func shouldWarmRemoteMetadata(for meta: NuvioMeta) -> Bool {
         !meta.id.hasPrefix("jellyfin-")
             && !meta.id.hasPrefix("plex-")
@@ -14925,6 +14937,7 @@ struct TVHomeView: View {
         let targetSectionId = focusWork.pendingSectionId
         let hasFolderPending = targetFolderId != nil
         let delay = heroSettleNanoseconds
+        let focusedAt = CACurrentMediaTime()
         TVHomeDebugTrace.log(
             "hero.schedule section=\(targetSectionId ?? "nil") meta=\(targetMetaId ?? "nil") "
                 + "folder=\(targetFolderId ?? "nil") delayMs=\(delay / 1_000_000)"
@@ -14932,7 +14945,12 @@ struct TVHomeView: View {
 
         focusWork.focusSettleTask = Task { @MainActor in
             let started = TVHomeDebugTrace.now()
-            try? await Task.sleep(nanoseconds: delay)
+            let remaining = TVHomePrefetchPlanner.remainingHeroSettleNanoseconds(
+                since: focusedAt,
+                now: CACurrentMediaTime(),
+                settle: delay
+            )
+            try? await Task.sleep(nanoseconds: remaining)
             guard !Task.isCancelled else { return }
             guard let targetSectionId,
                   focusWork.pendingSectionId == targetSectionId else { return }
