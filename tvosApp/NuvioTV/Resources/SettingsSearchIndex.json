@@ -6078,6 +6078,28 @@
    "category": "Playback",
    "group": "tvos_settings_smart_stream_selection",
    "groupText": "Smart Stream Selection",
+   "keywords": [
+    "promote",
+    "pin",
+    "source order",
+    "keep order"
+   ],
+   "kind": "toggle",
+   "leaf": "pbStream",
+   "pages": [],
+   "quickToggle": true,
+   "section": "STREAM SELECTION",
+   "subtitle": "tvos_settings_promote_last_played_source_subtitle",
+   "subtitleText": "List the last-played source first when picking manually for this movie or episode. Off keeps it where your sort puts it, still marked Last played. On by default.",
+   "title": "tvos_settings_promote_last_played_source",
+   "titleText": "Move Last Played Source to Top",
+   "valueDefault": true,
+   "valueKey": "nuvio.tv.settings.playback.promoteLastPlayedSource"
+  },
+  {
+   "category": "Playback",
+   "group": "tvos_settings_smart_stream_selection",
+   "groupText": "Smart Stream Selection",
    "kind": "toggle",
    "leaf": "pbStream",
    "pages": [],

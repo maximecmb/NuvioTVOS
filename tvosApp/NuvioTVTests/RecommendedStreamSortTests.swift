@@ -133,6 +133,31 @@ final class RecommendedStreamSortTests: XCTestCase {
         )
     }
 
+    /// Move Last Played Source to Top off: the list keeps the viewer's sort and add-on order.
+    /// The picker badges and focuses the last-played row by its focus ID, so that ID must
+    /// still name the same source, at its sorted position.
+    func testLastPlayedSourceStaysAtItsSortedPositionWhenPromotionIsOff() {
+        let first = NuvioStream(url: "https://example.test/first", name: "1080p", description: nil, addonName: "A")
+        let played = NuvioStream(url: "https://example.test/played", name: "2160p", description: nil, addonName: "B")
+        let last = NuvioStream(url: "https://example.test/last", name: "720p", description: nil, addonName: "C")
+        let sorted = [first, played, last]
+        let rowFocusIDs = StreamPickerListBuilder.rowFocusIDs(for: sorted)
+        let playedFocusID = rowFocusIDs[1]
+
+        XCTAssertEqual(StreamPickerListBuilder.promotingPlayableSource(at: 1, in: sorted, enabled: true),
+                       [played, first, last])
+        XCTAssertEqual(StreamPickerListBuilder.promotingRowFocusIDs(at: 1, in: rowFocusIDs, enabled: true),
+                       [playedFocusID, rowFocusIDs[0], rowFocusIDs[2]])
+
+        let streams = StreamPickerListBuilder.promotingPlayableSource(at: 1, in: sorted, enabled: false)
+        let focusIDs = StreamPickerListBuilder.promotingRowFocusIDs(at: 1, in: rowFocusIDs, enabled: false)
+        XCTAssertEqual(streams, sorted)
+        XCTAssertEqual(focusIDs, rowFocusIDs)
+        let playedRow = focusIDs.firstIndex(of: playedFocusID)
+        XCTAssertEqual(playedRow, 1, "Remember Last Source Focus finds its row where the sort put it")
+        XCTAssertEqual(playedRow.map { streams[$0] }, played, "the Last played badge stays on the source played last")
+    }
+
     @MainActor
     func testPickerMatchesHistoryAcrossDuplicateSourceIDsWithoutCollapsingRows() {
         let first = NuvioStream(url: "https://example.test/played", name: "2160p", description: nil, addonName: "B")
