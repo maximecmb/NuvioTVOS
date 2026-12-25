@@ -1,5 +1,5 @@
 {
-  "version": 20,
+  "version": 21,
   "guides": [
     {
       "id": "aiostreams",
@@ -581,6 +581,8 @@
         "infuse",
         "vlc",
         "external player",
+        "movies only",
+        "series only",
         "frame rate",
         "snímk",
         "buffer",

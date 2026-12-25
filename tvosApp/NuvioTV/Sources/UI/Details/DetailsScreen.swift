@@ -846,7 +846,7 @@ struct DetailsScreen: View {
         _ = playbackPrewarmer.handOff(
             urlString: streamUrl,
             headers: httpHeaders,
-            retainOnlyIf: effectivePlayer(for: player) == .builtIn
+            retainOnlyIf: effectivePlayer(for: player, meta: meta) == .builtIn
         )
         resetPreResolutionCandidate()
         onPlayClick(
@@ -1399,7 +1399,7 @@ struct DetailsScreen: View {
             backend: backend,
             backgroundStreamPreFetchEnabled: backgroundStreamPreFetch,
             smartStreamSelectionEnabled: smartStreamSelection,
-            usesExternalPlayer: effectivePlayer(for: nil) != .builtIn,
+            usesExternalPlayer: effectivePlayer(for: nil, meta: meta) != .builtIn,
             isPlayableMovieOrEpisode: isPlayableMovieOrEpisode,
             isLiveOrSports: isLiveOrSports
         )
@@ -1422,9 +1422,11 @@ struct DetailsScreen: View {
         }
     }
 
-    private func effectivePlayer(for selectedPlayer: ExternalPlayer?) -> ExternalPlayer {
-        selectedPlayer ?? ExternalPlayer.from(
-            ProfileSettings.current.string(forKey: SettingsKey.externalPlayer)
+    private func effectivePlayer(for selectedPlayer: ExternalPlayer?, meta: NuvioMeta) -> ExternalPlayer {
+        selectedPlayer ?? ExternalPlayer.resolvedDefault(
+            playerRawValue: ProfileSettings.current.string(forKey: SettingsKey.externalPlayer),
+            scopeRawValue: ProfileSettings.current.string(forKey: SettingsKey.externalPlayerScope),
+            isSeries: meta.isSeries
         )
     }
 
@@ -1450,7 +1452,7 @@ struct DetailsScreen: View {
             backend: backend,
             backgroundStreamPreFetchEnabled: backgroundStreamPreFetch,
             smartStreamSelectionEnabled: smartStreamSelection,
-            usesExternalPlayer: effectivePlayer(for: nil) != .builtIn,
+            usesExternalPlayer: effectivePlayer(for: nil, meta: meta) != .builtIn,
             isPlayableMovieOrEpisode: isPlayableMovieOrEpisode,
             isLiveOrSports: isLiveOrSports,
             isSavedPlaybackTarget: true
@@ -1642,7 +1644,7 @@ struct DetailsScreen: View {
                         fallbackSession.markResolved(stream: activeCandidate, playbackURL: localURL.absoluteString)
                         isResolvingDebrid = false
                         isStreamPickerPresented = false
-                        if !activeCandidate.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player) }
+                        if !activeCandidate.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
                         if self.startupBenchmarkToken == startupToken {
                             self.startupBenchmarkToken = nil
                         }
@@ -1714,7 +1716,7 @@ struct DetailsScreen: View {
                     }
                     isResolvingDebrid = false
                     isStreamPickerPresented = false
-                    if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player) }
+                    if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
                     if self.startupBenchmarkToken == startupToken {
                         self.startupBenchmarkToken = nil
                     }
@@ -1760,7 +1762,7 @@ struct DetailsScreen: View {
             isStreamPickerPresented = false
             isPreparingPlayback = true
             isSmartPlaybackPending = false
-            if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player) }
+            if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
             if self.startupBenchmarkToken == startupToken {
                 self.startupBenchmarkToken = nil
             }
@@ -1800,7 +1802,7 @@ struct DetailsScreen: View {
             isStreamPickerPresented = false
             isPreparingPlayback = true
             isSmartPlaybackPending = false
-            if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player) }
+            if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
             if self.startupBenchmarkToken == startupToken {
                 self.startupBenchmarkToken = nil
             }
@@ -1889,7 +1891,7 @@ struct DetailsScreen: View {
                     isStreamPickerPresented = false
                     isPreparingPlayback = true
                     isSmartPlaybackPending = false
-                    if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player) }
+                    if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
                     if self.startupBenchmarkToken == startupToken {
                         self.startupBenchmarkToken = nil
                     }
@@ -1936,9 +1938,13 @@ struct DetailsScreen: View {
         isStreamPickerPresented = true
     }
 
-    private func armExternalPlayerTimeoutIfNeeded(player: ExternalPlayer?) {
+    private func armExternalPlayerTimeoutIfNeeded(player: ExternalPlayer?, meta: NuvioMeta) {
         let store = ProfileSettings.current
-        let defaultPlayer = ExternalPlayer.from(store.string(forKey: SettingsKey.externalPlayer))
+        let defaultPlayer = ExternalPlayer.resolvedDefault(
+            playerRawValue: store.string(forKey: SettingsKey.externalPlayer),
+            scopeRawValue: store.string(forKey: SettingsKey.externalPlayerScope),
+            isSeries: meta.isSeries
+        )
         let effectivePlayer = player ?? defaultPlayer
         if effectivePlayer != .builtIn {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {

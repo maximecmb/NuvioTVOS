@@ -406,6 +406,24 @@ enum QualityOption: Identifiable, Equatable {
     }
 }
 
+/// The titles the External Player setting applies to. Settings store the raw
+/// value; an unset or unknown value means all content.
+enum ExternalPlayerScope: String, CaseIterable {
+    case all = "All Content"
+    case movies = "Movies Only"
+    case series = "Series Only"
+
+    static var settingsOptions: [String] { allCases.map(\.rawValue) }
+
+    var label: String {
+        switch self {
+        case .all: return L10n.string("tvos_settings_external_player_scope_all", fallback: "All Content")
+        case .movies: return L10n.string("tvos_settings_external_player_scope_movies", fallback: "Movies Only")
+        case .series: return L10n.string("tvos_settings_external_player_scope_series", fallback: "Series Only")
+        }
+    }
+}
+
 /// A player the user can hand a stream off to instead of the built-in mpv
 /// engine. `.builtIn` plays in-app; the rest build a deep link that opens an
 /// installed tvOS app with the stream URL (and optional subtitle URLs).
@@ -500,6 +518,17 @@ enum ExternalPlayer: String, CaseIterable, Identifiable {
     static func from(_ rawValue: String?) -> ExternalPlayer {
         guard let rawValue, let player = ExternalPlayer(rawValue: rawValue) else { return .builtIn }
         return player
+    }
+
+    /// The player a title opens in when none was picked for its stream: the
+    /// External Player setting when the title is in its scope (Use External
+    /// Player For), the built-in player otherwise.
+    static func resolvedDefault(playerRawValue: String?, scopeRawValue: String?, isSeries: Bool) -> ExternalPlayer {
+        switch ExternalPlayerScope(rawValue: scopeRawValue ?? "") ?? .all {
+        case .all: return from(playerRawValue)
+        case .movies: return isSeries ? .builtIn : from(playerRawValue)
+        case .series: return isSeries ? from(playerRawValue) : .builtIn
+        }
     }
 
     /// The URL-scheme deep link that hands `streamURL` to this player, or `nil`
