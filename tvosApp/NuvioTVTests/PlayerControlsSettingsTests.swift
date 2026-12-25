@@ -181,6 +181,104 @@ final class PlayerAudioProcessingTests: XCTestCase {
     }
 }
 
+final class EnhanceDialogueMemoryTests: XCTestCase {
+    private let key = "nuvio.tv.settings.playback.enhanceDialogueMode"
+    private let profileID = "enhance-dialogue-\(UUID().uuidString)"
+    private let otherProfileID = "enhance-dialogue-other-\(UUID().uuidString)"
+    private var previousSettingsID: String?
+    private var previousSettingsWerePrimary = false
+
+    override func setUp() {
+        super.setUp()
+        previousSettingsID = ProfileSettings.activeProfileID
+        previousSettingsWerePrimary = ProfileSettings.isPrimaryProfileStore(ProfileSettings.current)
+        ProfileSettings.setActiveProfile(profileID, isPrimary: false)
+    }
+
+    override func tearDown() {
+        if let previousSettingsID {
+            ProfileSettings.setActiveProfile(previousSettingsID, isPrimary: previousSettingsWerePrimary)
+        } else {
+            ProfileSettings.clearActiveProfile()
+        }
+        for id in [profileID, otherProfileID] {
+            UserDefaults.standard.removePersistentDomain(forName: "nuvio.tv.profile.settings.\(id)")
+        }
+        super.tearDown()
+    }
+
+    /// Without a load the model has no engine, so no audio processing; MPV always has it.
+    @MainActor
+    private func makeModel(onMPV: Bool = false) -> PlayerViewModel {
+        let coordinator = PlaybackSessionCoordinator(
+            aetherControllerFactory: { nil },
+            engineSettingProvider: { "MPVKit" },
+            loadDispatcher: { _, _, _ in }
+        )
+        let model = PlayerViewModel(sessionCoordinator: coordinator)
+        if onMPV {
+            coordinator.load(PlaybackLoadRequest(videoURL: URL(fileURLWithPath: "/tmp/enhance-dialogue.mkv")))
+        }
+        return model
+    }
+
+    @MainActor
+    func testPickedLevelStartsTheNextPlayerOfThatProfileOnly() {
+        let first = makeModel(onMPV: true)
+        first.setEnhanceDialogueMode(.boost)
+        first.shutdown()
+        XCTAssertEqual(ProfileSettingsSnapshot.capture(for: profileID)[key] as? String, "boost", "follows account sync")
+
+        let next = makeModel()
+        defer { next.shutdown() }
+        XCTAssertEqual(next.enhanceDialogueMode, .boost)
+        let controller = PlayerControlsTestEngine()
+        controller.supportsAudioProcessing = true
+        next.pollForTesting(using: controller)
+        XCTAssertEqual(controller.audioProcessingCalls.first?.dialogue, .boost)
+
+        ProfileSettings.setActiveProfile(otherProfileID, isPrimary: false)
+        let other = makeModel()
+        defer { other.shutdown() }
+        XCTAssertEqual(other.enhanceDialogueMode, .off)
+    }
+
+    @MainActor
+    func testUnknownStoredLevelStartsAtOff() {
+        ProfileSettings.current.set("enhance", forKey: key)
+        let known = makeModel()
+        defer { known.shutdown() }
+        XCTAssertEqual(known.enhanceDialogueMode, .enhance)
+
+        ProfileSettings.current.set("louder", forKey: key)
+        let unknown = makeModel()
+        defer { unknown.shutdown() }
+        XCTAssertEqual(unknown.enhanceDialogueMode, .off)
+    }
+
+    @MainActor
+    func testRouteWithoutProcessingNeitherStoresNorAppliesALevel() {
+        let fresh = makeModel()
+        defer { fresh.shutdown() }
+        fresh.setEnhanceDialogueMode(.boost)
+        XCTAssertEqual(fresh.enhanceDialogueMode, .off)
+        XCTAssertNil(ProfileSettings.current.object(forKey: key))
+
+        ProfileSettings.current.set("enhance", forKey: key)
+        let model = makeModel()
+        defer { model.shutdown() }
+        let controller = PlayerControlsTestEngine()
+        model.pollForTesting(using: controller)
+        model.setEnhanceDialogueMode(.off)
+        XCTAssertTrue(controller.audioProcessingCalls.isEmpty)
+        XCTAssertEqual(ProfileSettings.current.string(forKey: key), "enhance")
+
+        controller.supportsAudioProcessing = true
+        model.pollForTesting(using: controller)
+        XCTAssertEqual(controller.audioProcessingCalls.first?.dialogue, .enhance)
+    }
+}
+
 final class ActionPlaybackSessionTests: XCTestCase {
     private let profileID = "action-playback-\(UUID().uuidString)"
     private var previousSettingsID: String?
