@@ -276,6 +276,7 @@ final class NuvioSyncManager: ObservableObject {
     lazy var backgroundTasks: BackgroundTaskHost = UIApplication.shared
     private var observers: [NSObjectProtocol] = []
     private var pullTask: Task<Void, Never>?
+    var isPullingAccount: Bool { pullTask != nil }
     private var pushTask: Task<Void, Never>?
     private var pushTaskDeadline: Date?
     private var homeCatalogPushTask: Task<Void, Never>?
@@ -1220,6 +1221,7 @@ final class NuvioSyncManager: ObservableObject {
             && pendingForcedResyncKey == currentSyncKey()
         pendingForcedResyncKey = nil
         pullTask = nil
+        TVHomeDebugTrace.end("Return")
         activePullKey = nil
         isPullingAccountProfiles = false
         // A request that arrived mid-pull was deferred rather than dropped.
@@ -1741,7 +1743,7 @@ final class NuvioSyncManager: ObservableObject {
             let session = bootstrap.session
             let remoteProfiles = bootstrap.profiles
             Self.accountSyncDiagnostic = "applying profiles"
-            let profilesApplied = TVHomeDebugTrace.measure("home.account.applyProfiles") {
+            let profilesApplied = TVHomeDebugTrace.measure("home.account.applyProfiles", interval: "home.account.applyProfiles") {
                 let merged = ProfileSyncIndexStore.localProfiles(
                     from: remoteProfiles,
                     preserving: profileViewModel.profiles
@@ -1904,7 +1906,7 @@ final class NuvioSyncManager: ObservableObject {
                 let catalogSettings = try await catalogSettingsRequest
                 try ensureStillSyncing(profileId: activeProfile.id)
                 if let catalogSettings {
-                    let didChange = TVHomeDebugTrace.measure("home.account.applyCatalogSettings") {
+                    let didChange = TVHomeDebugTrace.measure("home.account.applyCatalogSettings", interval: "home.account.applyCatalogSettings") {
                         client.applyHomeCatalogSettings(catalogSettings, localProfileId: activeProfile.id)
                     }
                     if didChange {

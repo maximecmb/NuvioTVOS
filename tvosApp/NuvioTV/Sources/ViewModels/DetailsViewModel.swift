@@ -650,6 +650,7 @@ class DetailsViewModel: ObservableObject {
                 people: relatedPeopleSnapshot ?? [],
                 simklRatings: simklRatingsSnapshot
             )
+            TVHomeDebugTrace.end("DetailsOpen")
             if let enrichmentStarter = injectedEnrichmentStarter {
                 enrichmentStarter(cached, requestGeneration)
             } else {
@@ -699,6 +700,7 @@ class DetailsViewModel: ObservableObject {
                 primaryState.isLoading = false
                 primaryState.error = nil
                 self.uiState = primaryState
+                TVHomeDebugTrace.end("DetailsOpen")
                 // Built now, with its Related row: the pictures MAL's relations lack (the card it
                 // opened from had no row to fill yet).
                 self.fillMALRelatedPictures(for: resolvedMeta, generation: requestGeneration)
@@ -770,6 +772,7 @@ class DetailsViewModel: ObservableObject {
                       self.detailsRequestGeneration == requestGeneration else { return }
                 self.didLoadMetadataSuccessfully = false
                 self.metadataLoadError = error.localizedDescription
+                TVHomeDebugTrace.end("DetailsOpen", finished: false)
                 if let currentMeta = self.uiState.meta {
                     self.triggerStreamPreFetch(for: currentMeta)
                 } else {
@@ -784,6 +787,7 @@ class DetailsViewModel: ObservableObject {
 
     func cancelAllTasks() {
         TVHomeDebugTrace.log("details.cancelAllTasks")
+        TVHomeDebugTrace.end("DetailsOpen", finished: false)
         seriesGraphRatingsByGeneration = nil
         detailsRequestGeneration &+= 1
         // The page is on its way out: putting its episode list back here would draw it again.
