@@ -194,10 +194,33 @@ final class NuvioSyncManager: ObservableObject {
         static let all: SyncPushScope = [.settings, .library, .watched, .progress]
     }
 
+    /// What each account+profile was asked to push and has not sent. It outlives
+    /// `pendingPushScopes`, which a push empties before it succeeds and a profile switch drops.
+    struct UnsentPushes {
+        private var scopes: [String: SyncPushScope] = [:]
+
+        mutating func add(_ scope: SyncPushScope, for key: String) {
+            scopes[key, default: []].formUnion(scope)
+        }
+
+        /// A part `queued` again during its upload stays unsent.
+        mutating func markSent(_ scope: SyncPushScope, for key: String, queued: SyncPushScope) {
+            scopes[key]?.subtract(scope.subtracting(queued))
+        }
+
+        /// What a complete pull leaves to push: everything the first time, then only what is unsent.
+        func scopesToPush(afterPullFor key: String, isFirst: Bool) -> SyncPushScope {
+            isFirst ? .all : scopes[key] ?? []
+        }
+    }
+
     static let defaultPushDelay: TimeInterval = 1.5
     static let progressHeartbeatInterval: TimeInterval = 30.0
 
     var pendingPushScopes: SyncPushScope = []
+    private var unsentPushes = UnsentPushes()
+    /// How many times a profile switch dropped `pendingPushScopes`.
+    private var droppedQueueCount = 0
     var isPushExecuting = false
     private var observers: [NSObjectProtocol] = []
     private var pullTask: Task<Void, Never>?
@@ -718,6 +741,7 @@ final class NuvioSyncManager: ObservableObject {
         // by reading the newly-active profile's global stores.
         pushTask?.cancel()
         pendingPushScopes = []
+        droppedQueueCount += 1
         isPushExecuting = false
         homeCatalogPushTask?.cancel()
 
@@ -1293,6 +1317,7 @@ final class NuvioSyncManager: ObservableObject {
         guard let key = currentSyncKey(), completedInitialPullKeys.contains(key) else { return }
 
         pendingPushScopes.insert(scope)
+        unsentPushes.add(scope, for: key)
         guard !isApplyingRemote else { return }
         guard !isPushExecuting else {
             // An upload is already in flight. Do not cancel active URLSession tasks.
@@ -1386,6 +1411,31 @@ final class NuvioSyncManager: ObservableObject {
             }
         }
         await pushLocalSnapshots(scopes: scopesToPush)
+    }
+
+    /// What the stores themselves keep until the account has taken it: removed marks until a pull
+    /// confirms them, marks put off after a failure, progress saved without an announcement, and
+    /// titles resumed here that the account still lists as removed from Continue Watching.
+    private static func scopesKeptByStores(profileId: String, accountID: String) -> SyncPushScope {
+        var scopes: SyncPushScope = []
+        if !WatchedStore.tombstones(profileId: profileId).isEmpty
+            || WatchedStore.pendingLibraryMutations(provider: .nuvioSync, profileId: profileId)
+                .contains(where: { $0.accountID == accountID }) {
+            scopes.insert(.watched)
+        }
+        if WatchProgressLedger.records(profileId: profileId).contains(where: \.isPendingPush) {
+            scopes.insert(.progress)
+        }
+        if ContinueWatchingDismissStore.hasResumedTitles(profileId: profileId) {
+            scopes.insert(.settings)
+        }
+        return scopes
+    }
+
+    private func markSent(_ scope: SyncPushScope, for key: String, droppedQueueCount: Int) {
+        // The queue was dropped during the upload, maybe with a newer change of the same part.
+        guard droppedQueueCount == self.droppedQueueCount else { return }
+        unsentPushes.markSent(scope, for: key, queued: pendingPushScopes)
     }
 
     /// Task cancellation is cooperative, so a pull that is mid-flight when the
@@ -1877,7 +1927,13 @@ final class NuvioSyncManager: ObservableObject {
                 print("Nuvio watch progress sync failed: \(error.localizedDescription)")
             }
             isApplyingRemote = false
-            self.lastKnownSettingsSnapshot = self.snapshotSettingsKeys(for: activeProfile.id)
+            let settingsSnapshot = self.snapshotSettingsKeys(for: activeProfile.id)
+            // A setting edited while the pull was applied is not observed: any difference counts.
+            if let key = currentSyncKey(),
+               !ProfileSettingsSnapshot.areEqual(settingsSnapshot, self.lastKnownSettingsSnapshot) {
+                unsentPushes.add(.settings, for: key)
+            }
+            self.lastKnownSettingsSnapshot = settingsSnapshot
 
             // Keep a successful progress snapshot's derived row rebuild even
             // when a later retry fails; a subsequent success coalesces it.
@@ -1934,14 +1990,17 @@ final class NuvioSyncManager: ObservableObject {
             if let key = currentSyncKey() {
                 lastCompletedPullAt[key] = Date()
                 if !pullWasIncomplete {
-                    completedInitialPullKeys.insert(key)
+                    unsentPushes.add(Self.scopesKeptByStores(profileId: activeProfile.id, accountID: key), for: key)
+                    let isFirst = completedInitialPullKeys.insert(key).inserted
+                    let scopes = unsentPushes.scopesToPush(afterPullFor: key, isFirst: isFirst)
+                    pendingPushScopes.formUnion(scopes)
+                    unsentPushes.add(scopes, for: key)
                 }
             }
 
             // Enable pushes only after a complete pull; pushing a snapshot built
             // from a partial pull could overwrite remote state we never saw.
             guard !pullWasIncomplete else { return }
-            pendingPushScopes.formUnion(.all)
             // Collection visibility can be edited while isApplyingRemote blocks
             // scheduling, or before the first Home snapshot/initial pull exists.
             let configuredCollectionIds = Set(CollectionsStore.collections().map(\.id))
@@ -2206,6 +2265,7 @@ final class NuvioSyncManager: ObservableObject {
         guard NSClassFromString("XCTestCase") == nil else { return }
         guard let authManager, let profileViewModel else { return }
         guard let key = currentSyncKey(), completedInitialPullKeys.contains(key) else { return }
+        let droppedQueueCount = self.droppedQueueCount
         guard let session = await authManager.validSessionForSync() else { return }
         guard let activeProfile = profileViewModel.activeProfile ?? profileViewModel.profiles.first else { return }
 
@@ -2230,6 +2290,7 @@ final class NuvioSyncManager: ObservableObject {
                     localProfileId: activeProfile.id
                 )
                 self.lastKnownSettingsSnapshot = self.snapshotSettingsKeys(for: activeProfile.id)
+                markSent(.settings, for: key, droppedQueueCount: droppedQueueCount)
             }
 
             guard Self.watchStateSyncEnabled(for: activeProfile.id) else { return }
@@ -2259,6 +2320,7 @@ final class NuvioSyncManager: ObservableObject {
                     remoteProfileId: remoteProfileId,
                     localProfileId: activeProfile.id
                 )
+                markSent(.library, for: key, droppedQueueCount: droppedQueueCount)
             }
 
             let ownsWatchState = Self.ownsWatchState(for: activeProfile.id)
@@ -2271,6 +2333,7 @@ final class NuvioSyncManager: ObservableObject {
                         remoteProfileId: remoteProfileId,
                         profileId: activeProfile.id
                     )
+                    markSent(.watched, for: key, droppedQueueCount: droppedQueueCount)
                 }
                 if scopes.contains(.progress) {
                     try ensureStillSyncing(profileId: activeProfile.id)
@@ -2279,6 +2342,7 @@ final class NuvioSyncManager: ObservableObject {
                         remoteProfileId: remoteProfileId,
                         profileId: activeProfile.id
                     )
+                    markSent(.progress, for: key, droppedQueueCount: droppedQueueCount)
                 }
             }
 
