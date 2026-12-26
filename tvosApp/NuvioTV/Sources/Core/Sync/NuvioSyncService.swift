@@ -3444,7 +3444,8 @@ final class NuvioAPIClient {
         let rows: LossyRows<RemoteProfile> = try await rpcRows(
             "sync_pull_profiles",
             session: session,
-            params: [:]
+            params: [:],
+            timeout: 20
         )
         if rows.rawCount > 0, rows.elements.isEmpty {
             throw AuthError(message: "The profile response was not in a supported format.")
@@ -4647,9 +4648,10 @@ final class NuvioAPIClient {
     private func rpcRows<T: Decodable>(
         _ name: String,
         session authSession: AuthSession,
-        params: [String: Any]
+        params: [String: Any],
+        timeout: TimeInterval? = nil
     ) async throws -> LossyRows<T> {
-        let data = try await rpcData(name, session: authSession, params: params)
+        let data = try await rpcData(name, session: authSession, params: params, timeout: timeout)
         return try Self.makeDecoder().decode(LossyRows<T>.self, from: data)
     }
 
@@ -4714,16 +4716,18 @@ final class NuvioAPIClient {
     private func rpcData(
         _ name: String,
         session authSession: AuthSession,
-        params: [String: Any]
+        params: [String: Any],
+        timeout: TimeInterval? = nil
     ) async throws -> Data {
         let body = try JSONSerialization.data(withJSONObject: params)
-        return try await rpcData(name, session: authSession, encodedBody: body)
+        return try await rpcData(name, session: authSession, encodedBody: body, timeout: timeout)
     }
 
     private func rpcData(
         _ name: String,
         session authSession: AuthSession,
-        encodedBody: Data
+        encodedBody: Data,
+        timeout: TimeInterval? = nil
     ) async throws -> Data {
         guard AuthConfig.isConfigured else {
             throw AuthError(message: "Account backend is not configured.")
@@ -4738,6 +4742,7 @@ final class NuvioAPIClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = encodedBody
+        if let timeout { request.timeoutInterval = timeout }
 
         let (data, response) = try await executeWithConnectionRetry(request)
         guard let http = response as? HTTPURLResponse else {

@@ -3278,6 +3278,7 @@ private final class ProfileSettingsSyncURLProtocol: URLProtocol {
     struct CapturedRequest {
         let rpc: String
         let params: [String: Any]
+        let timeout: TimeInterval
     }
 
     private static let lock = NSLock()
@@ -3333,7 +3334,11 @@ private final class ProfileSettingsSyncURLProtocol: URLProtocol {
     override func startLoading() {
         let params = (Self.bodyData(for: request)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any] ?? [:]
-        let captured = CapturedRequest(rpc: request.url?.lastPathComponent ?? "", params: params)
+        let captured = CapturedRequest(
+            rpc: request.url?.lastPathComponent ?? "",
+            params: params,
+            timeout: request.timeoutInterval
+        )
 
         Self.lock.lock()
         Self.requests.append(captured)
@@ -3963,5 +3968,32 @@ final class NuvioSyncProfileAvatarPushTests: XCTestCase {
         )
 
         XCTAssertEqual(try pushedColor(), "#1E88E5")
+    }
+}
+
+final class NuvioSyncProfileListTimeoutTests: XCTestCase {
+    override func tearDown() {
+        ProfileSettingsSyncURLProtocol.reset()
+        super.tearDown()
+    }
+
+    /// A profile list that never comes must not hold each try for the system's default of 60 s.
+    func testProfileListRequestWaitsTwentySeconds() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ProfileSettingsSyncURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        ProfileSettingsSyncURLProtocol.install { _ in (200, Data("[]".utf8)) }
+
+        _ = try await NuvioAPIClient(session: session).pullProfiles(session: AuthSession(
+            accessToken: "test-access",
+            refreshToken: "test-refresh",
+            userId: "test-user",
+            email: nil,
+            expiresAt: nil
+        ))
+
+        let requests = ProfileSettingsSyncURLProtocol.capturedRequests()
+        XCTAssertEqual(requests.filter { $0.rpc == "sync_pull_profiles" }.map(\.timeout), [20])
     }
 }
