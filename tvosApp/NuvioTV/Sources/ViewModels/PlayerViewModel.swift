@@ -10112,6 +10112,7 @@ class PlayerViewModel: ObservableObject {
             ?? (time.current > 10 ? time.current : nil)
         let subtitleLine = panelSourceSubtitleLine
         let startupToken = beginSourceSwitch(message: "Switching source…")
+        TVHomeDebugTrace.begin("SourceSwitch")
         // Drop the panel now, not after the resolve: it covers the whole screen,
         // so leaving it up hides the spinner for the entire round trip.
         closeSidePanel()

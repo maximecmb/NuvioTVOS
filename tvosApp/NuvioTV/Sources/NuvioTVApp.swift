@@ -20,6 +20,7 @@ import AetherEngine
 @main
 struct NuvioTVApp: App {
     init() {
+        TVHomeDebugTrace.begin("Launch")
         NuvioBranding.migrateAppIconIfNeeded()
         TVHomeDebugTrace.enabled = ProcessInfo.processInfo.arguments.contains("-TVHomeDebugTrace")
         let totalRam = ProcessInfo.processInfo.physicalMemory
@@ -218,33 +219,84 @@ enum TVHomeDebugTrace {
         logger.notice("\(text, privacy: .public)")
     }
 
-    // Not behind `enabled`: the system's tools read these from a plain launch. No message,
-    // so nothing is built or printed when nobody records.
+    // Not behind `enabled`: the system's tools read these from a plain launch. Nothing is
+    // printed, and the one message is a constant.
     private static let signposter = OSSignposter(subsystem: "com.pyksel.nuviotvos", category: .pointsOfInterest)
-    private static var rowChange: OSSignpostIntervalState?
+    private static var openIntervals: [String: OSSignpostIntervalState] = [:]
+
+    /// Begins the interval `name`. One still open under that name is ended first, as
+    /// unfinished, so each begin has one end. Main thread only. Like the functions below,
+    /// returns the signposts it emitted: a test cannot read them back from the process's
+    /// own log store.
+    @discardableResult
+    static func begin(_ name: StaticString) -> Int {
+        let ended = end(name, finished: false)
+        openIntervals["\(name)"] = signposter.beginInterval(name, id: signposter.makeSignpostID())
+        return ended + 1
+    }
+
+    /// Ends the interval `name` if it is open; `finished` false when the moment was given
+    /// up or replaced before its end, which the end's message then says.
+    @discardableResult
+    static func end(_ name: StaticString, finished: Bool = true) -> Int {
+        guard let state = openIntervals.removeValue(forKey: "\(name)") else { return 0 }
+        if finished { signposter.endInterval(name, state) } else { signposter.endInterval(name, state, "unfinished") }
+        return 1
+    }
 
     /// `RowChange`: from the focus callback that moves Home to another row until focus has
-    /// rested there. A move that comes before the rest ends the one before it, so each move
-    /// is one begin and one end. Main thread only. Both return the signposts they emitted:
-    /// a test cannot read them back from the process's own log store.
+    /// rested there, or until the next move when it comes first. The section must change
+    /// with the index: a row that arrives above the focused one moves its index only, and
+    /// Home's first focus has no section to leave.
     @discardableResult
-    static func beginRowChange(from row: Int, to newRow: Int) -> Int {
-        guard row != newRow else { return 0 }
-        let ended = endRowChange()
-        rowChange = signposter.beginInterval("RowChange", id: signposter.makeSignpostID())
-        return ended + 1
+    static func beginRowChange(from row: Int, to newRow: Int, fromSection: String?, toSection: String) -> Int {
+        guard row != newRow, let fromSection, fromSection != toSection else { return 0 }
+        return begin("RowChange")
     }
 
     @discardableResult
     static func endRowChange() -> Int {
-        guard let state = rowChange else { return 0 }
-        rowChange = nil
-        signposter.endInterval("RowChange", state)
-        return 1
+        end("RowChange")
+    }
+
+    /// The cover goes over Home while a profile is prepared. The first one belongs to
+    /// `Launch`, which began with the app; each later one is a `ProfileSwitch`.
+    @discardableResult
+    static func profileGateBegan() -> Int {
+        openIntervals["Launch"] == nil ? begin("ProfileSwitch") : 0
+    }
+
+    /// The cover lifts: Home is ready and focused.
+    @discardableResult
+    static func profileGateLifted() -> Int {
+        end("Launch") + end("ProfileSwitch")
+    }
+
+    /// `Return`: from the app coming back to the front until the account pull then in
+    /// flight ends (it pushes before it ends), or at once when there is none.
+    @discardableResult
+    static func appReturned(pullInFlight: Bool) -> Int {
+        begin("Return") + (pullInFlight ? 0 : end("Return"))
+    }
+
+    /// `TimeToFirstFrame`: from a source chosen for a film that is not playing to its first
+    /// picture. Inside the player the choice is a `SourceSwitch`, which the player begins.
+    @discardableResult
+    static func sourcePicked() -> Int {
+        openIntervals["SourceSwitch"] == nil ? begin("TimeToFirstFrame") : 0
+    }
+
+    /// The first picture, or the start given up or replaced (`finished` false).
+    @discardableResult
+    static func playbackStartEnded(finished: Bool = true) -> Int {
+        end("TimeToFirstFrame", finished: finished) + end("SourceSwitch", finished: finished)
     }
 
     @discardableResult
-    static func measure<T>(_ label: @autoclosure () -> String, thresholdMs: Double = 15.0, block: () throws -> T) rethrows -> T {
+    static func measure<T>(_ label: @autoclosure () -> String, interval: StaticString? = nil, thresholdMs: Double = 15.0, block: () throws -> T) rethrows -> T {
+        // A section with an `interval` name is also one for the system's tools, trace on or off.
+        let state = interval.map { signposter.beginInterval($0, id: signposter.makeSignpostID()) }
+        defer { if let interval, let state { signposter.endInterval(interval, state) } }
 #if NUVIO_SIDEBAR_WATCHDOG
         let measuredLabel = label()
         let operation = TVSidebarWatchdog.shared.beginMeasuredHomeOperation(measuredLabel)
@@ -1388,6 +1440,7 @@ struct ContentView: View {
                 Task { await releaseUpdateService.checkIfNeeded() }
                 Task { await announcementService.checkIfNeeded() }
                 syncManager.refreshAccountIfIdle()
+                if backgroundedAt != nil { TVHomeDebugTrace.appReturned(pullInFlight: syncManager.isPullingAccount) }
                 presentProfileSelectionAfterBackgroundIfNeeded()
                 watchPartyOwner.resumeAfterForeground()
             default:
@@ -1777,6 +1830,7 @@ struct ContentView: View {
         TVHomeDebugTrace.log(
             "details.open.root id=\(id) type=\(type) returnDest=\(returnDestination)"
         )
+        TVHomeDebugTrace.begin("DetailsOpen")
         detailsBackStack.removeAll()
         pendingDetailsFocusRequest = nil
         detailsCollectionContext = collectionContext
@@ -2787,6 +2841,7 @@ struct ContentView: View {
         profileGateStartedAt = Date()
         let generation = profileGateGeneration
         TVHomeDebugTrace.log("profileGate.begin gen=\(generation) timeout=\(Self.profileGateTimeout)s minDuration=\(Self.profileGateMinimumDuration)s")
+        TVHomeDebugTrace.profileGateBegan()
         libraryViewModel.loadLibrary()
         if NSClassFromString("XCTestCase") == nil {
             Task { @MainActor in
@@ -2908,6 +2963,7 @@ struct ContentView: View {
         profileGateLiftTask = nil
         profileGateStartedAt = nil
         guard isPreparingProfile else { return }
+        TVHomeDebugTrace.profileGateLifted()
         withAnimation(.easeInOut(duration: 0.22)) {
             isPreparingProfile = false
         }
@@ -13520,7 +13576,7 @@ struct TVHomeView: View {
                     TVHomeDebugTrace.log(
                         "🎯 [PLACEHOLDER_ROW_FOCUS] section=\(section.id) targetRow=\(index) currentRow=\(focusedRowIndex) changedRow=\(changedRow) isFastScrolling=\(isFastScrolling)"
                     )
-                    TVHomeDebugTrace.beginRowChange(from: focusedRowIndex, to: index)
+                    TVHomeDebugTrace.beginRowChange(from: focusedRowIndex, to: index, fromSection: focusedSectionId, toSection: section.id)
                     focusedSectionId = section.id
                     if changedRow {
                         focusedRowIndex = index
@@ -13591,7 +13647,7 @@ struct TVHomeView: View {
                     TVHomeDebugTrace.log(
                         "🎯 [FOLDER_ROW_FOCUS] section=\(section.id) targetRow=\(index) currentRow=\(focusedRowIndex) changedRow=\(changedRow) isFastScrolling=\(isFastScrolling)"
                     )
-                    TVHomeDebugTrace.beginRowChange(from: focusedRowIndex, to: index)
+                    TVHomeDebugTrace.beginRowChange(from: focusedRowIndex, to: index, fromSection: focusedSectionId, toSection: section.id)
                     focusedSectionId = section.id
                     if changedRow {
                         focusedRowIndex = index
@@ -13708,7 +13764,7 @@ struct TVHomeView: View {
                     TVHomeDebugTrace.log(
                         "home.focus.begin section=\(section.id) meta=\(meta.id) changedRow=\(changedRow) fromRow=\(focusedRowIndex) toRow=\(index)"
                     )
-                    TVHomeDebugTrace.beginRowChange(from: focusedRowIndex, to: index)
+                    TVHomeDebugTrace.beginRowChange(from: focusedRowIndex, to: index, fromSection: focusedSectionId, toSection: section.id)
                     focusedSectionId = section.id
                     if changedRow {
                         focusedRowIndex = index
@@ -16012,7 +16068,7 @@ struct TVHomeView: View {
     /// Publish Continue Watching and derived lookups together, outside body.
     /// The Top Shelf's Continue Watching in the order Home shows it.
     private func writeDisplayedContinueWatchingToTopShelf() {
-        TVHomeDebugTrace.measure("home.topShelf.write") {
+        TVHomeDebugTrace.measure("home.topShelf.write", interval: "home.topShelf.write") {
             ContinueWatchingStore.writeTopShelfFeed(from: continueWatching + upcomingItems)
         }
     }
@@ -16165,7 +16221,7 @@ struct TVHomeView: View {
 
     private func performRefreshContinueWatching() {
         guard collectionHome == nil else { return }
-        TVHomeDebugTrace.measure("home.refreshContinueWatching") {
+        TVHomeDebugTrace.measure("home.refreshContinueWatching", interval: "home.refreshContinueWatching") {
             guard !usesRemoteProgress else {
                 focusWork.localContinueWatchingGeneration &+= 1
                 focusWork.localContinueWatchingTask?.cancel()
@@ -16367,14 +16423,14 @@ struct TVHomeView: View {
 
         if usesRemoteProgress {
             if let displayed = displayedProgressSource, displayed != source {
-                TVHomeDebugTrace.measure("home.topShelf.write") {
+                TVHomeDebugTrace.measure("home.topShelf.write", interval: "home.topShelf.write") {
                     ContinueWatchingStore.writeTopShelfFeed(from: [])
                 }
             }
             refreshContinueWatching()
         }
         guard usesRemoteProgress else {
-            TVHomeDebugTrace.measure("home.topShelf.write") {
+            TVHomeDebugTrace.measure("home.topShelf.write", interval: "home.topShelf.write") {
                 ContinueWatchingStore.writeTopShelfFeed()
             }
             // The ledger this just read is only as fresh as the last account
@@ -16386,7 +16442,7 @@ struct TVHomeView: View {
             }
             lastAccountRefreshRequestedAt = now
             print("[ContinueWatching][Home] refreshContinueWatchingFromSelectedSource: triggering account refresh for local ledger")
-            TVHomeDebugTrace.measure("home.account.refresh.dispatch") {
+            TVHomeDebugTrace.measure("home.account.refresh.dispatch", interval: "home.account.refresh.dispatch") {
                 onRequestAccountRefresh(false)
             }
             return
@@ -16448,7 +16504,7 @@ struct TVHomeView: View {
         }
         displayedProgressSource = source
         RemoteContinueWatchingRowCache.save(visibleItems, profileId: profileID, source: source.rawValue)
-        TVHomeDebugTrace.measure("home.topShelf.write") {
+        TVHomeDebugTrace.measure("home.topShelf.write", interval: "home.topShelf.write") {
             ContinueWatchingStore.writeTopShelfFeed(from: visibleItems)
         }
 
@@ -17916,7 +17972,7 @@ enum TVHomeCatalogOrder {
     /// temporarily failed) at their existing positions so the user's custom
     /// layout order is never purged or scrambled.
     static func writeSnapshot(_ sections: [TVHomeSection]) {
-        TVHomeDebugTrace.measure("TVHomeCatalogOrder.writeSnapshot count=\(sections.count)") {
+        TVHomeDebugTrace.measure("TVHomeCatalogOrder.writeSnapshot count=\(sections.count)", interval: "TVHomeCatalogOrder.writeSnapshot") {
             let rows = mergedSnapshotRows(
                 current: makeSnapshotRows(from: sections),
                 previous: snapshotRows(in: ProfileSettings.current)
@@ -17991,7 +18047,7 @@ enum TVHomeCatalogOrder {
     }
 
     static func writeSnapshotRows(_ rows: [SnapshotRow], in settings: UserDefaults = ProfileSettings.current) {
-        TVHomeDebugTrace.measure("TVHomeCatalogOrder.writeSnapshotRows count=\(rows.count)") {
+        TVHomeDebugTrace.measure("TVHomeCatalogOrder.writeSnapshotRows count=\(rows.count)", interval: "TVHomeCatalogOrder.writeSnapshotRows") {
             let deleted = deletedCatalogKeys(in: settings)
             let removed = AddonCatalogRemovalStore.context(in: settings)
             let filteredRows = rows.filter { row in

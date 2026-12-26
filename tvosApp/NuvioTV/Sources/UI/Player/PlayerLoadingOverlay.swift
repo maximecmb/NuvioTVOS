@@ -47,6 +47,7 @@ final class PlaybackStartupBenchmark {
 
     @discardableResult
     func start(title: String = "") -> UUID {
+        TVHomeDebugTrace.playbackStartEnded(finished: false)
         let token = UUID()
         activeToken = token
         self.title = title
@@ -68,6 +69,7 @@ final class PlaybackStartupBenchmark {
 
     func markSourcePicked(stream: NuvioStream, token: UUID?) {
         guard owns(token), let t0 = t0_initiated else { return }
+        TVHomeDebugTrace.sourcePicked()
         let now = dateProvider()
         self.t1_sourcePicked = now
         self.streamName = stream.name ?? stream.description ?? "Direct URL"
@@ -108,6 +110,7 @@ final class PlaybackStartupBenchmark {
     @discardableResult
     func markPlaybackStarted(token: UUID?) -> TimeInterval? {
         guard owns(token), let t0 = t0_initiated else { return nil }
+        TVHomeDebugTrace.playbackStartEnded()
         let now = dateProvider()
         self.t3_playbackStarted = now
         self.activeToken = nil
@@ -209,6 +212,7 @@ final class PlaybackStartupBenchmark {
 
     func cancel(token: UUID?) {
         guard owns(token) else { return }
+        TVHomeDebugTrace.playbackStartEnded(finished: false)
         startupBenchmarkLog("[StartupBenchmark] ❌ Startup timer cancelled")
         activeToken = nil
         t0_initiated = nil
