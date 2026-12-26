@@ -3995,6 +3995,7 @@ final class NuvioAPIClient {
             return false
         }
 
+        let badgeDisplay = StreamBadgeSettingsStore.displaySettings(for: localProfileId)
         if let tvosFeature {
             importSettings(tvosFeature, localProfileId: localProfileId)
         }
@@ -4003,6 +4004,10 @@ final class NuvioAPIClient {
         importDebridSettings(debridFeature, localProfileId: localProfileId)
         importTmdbSettings(tmdbFeature, localProfileId: localProfileId)
         importStreamBadgeSettings(streamBadgeFeature, localProfileId: localProfileId)
+        // An open source list reads these again only when told; the same rules tell it nothing.
+        if StreamBadgeSettingsStore.displaySettings(for: localProfileId) != badgeDisplay {
+            StreamBadgeSettingsStore.postChanged()
+        }
         importPosterCardStyleSettings(posterCardStyleFeature, localProfileId: localProfileId)
         importPlayerSettings(playerFeature, localProfileId: localProfileId)
         importContinueWatchingSettings(
