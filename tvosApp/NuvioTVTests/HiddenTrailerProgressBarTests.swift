@@ -20,9 +20,9 @@ final class HiddenTrailerProgressBarTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
 
-        XCTAssertTrue(wait { player.onTime != nil })
+        XCTAssertTrue(wait { player.onTime != nil }, "The controls should follow the player's time")
         player.moveBuffer(to: 0.1)
-        XCTAssertTrue(wait { self.bufferedPart(in: window)?.share == 0.1 })
+        XCTAssertTrue(wait { self.bufferedPart(in: window)?.share == 0.1 }, "The bar should show the first buffer")
         // A stalled machine can skip a whole animation, so not every move is asked to show one.
         XCTAssertGreaterThan(animatedMoves(to: [0.2, 0.3, 0.4], of: player, in: window), 0)
 
@@ -39,7 +39,7 @@ final class HiddenTrailerProgressBarTests: XCTestCase {
             player.moveBuffer(to: share)
             XCTAssertTrue(wait { self.bufferedPart(in: window)?.share != before }, "The bar should follow the buffer")
             if bufferedPart(in: window)?.share != share { count += 1 }
-            XCTAssertTrue(wait { self.bufferedPart(in: window)?.share == share })
+            XCTAssertTrue(wait { self.bufferedPart(in: window)?.share == share }, "The bar should reach the buffer")
         }
         return count
     }
@@ -80,6 +80,7 @@ private final class BufferingPlayer: AVPlayer {
     }
 
     private let item = Item(asset: AVMutableComposition(), automaticallyLoadedAssetKeys: nil)
+    private let controlsToken = NSObject()
     private(set) var onTime: ((CMTime) -> Void)?
 
     override var currentItem: AVPlayerItem? { item }
@@ -88,12 +89,15 @@ private final class BufferingPlayer: AVPlayer {
     override func addPeriodicTimeObserver(
         forInterval interval: CMTime, queue: DispatchQueue?, using block: @escaping @Sendable (CMTime) -> Void
     ) -> Any {
+        // The video surface follows the time too, from its own queue, and can register before the
+        // controls or after them: only the controls, on the main queue, move the bar.
+        guard queue === DispatchQueue.main else { return NSObject() }
         onTime = block
-        return NSObject()
+        return controlsToken
     }
 
     override func removeTimeObserver(_ observer: Any) {
-        onTime = nil
+        if observer as AnyObject === controlsToken { onTime = nil }
     }
 
     func moveBuffer(to share: Double) {
