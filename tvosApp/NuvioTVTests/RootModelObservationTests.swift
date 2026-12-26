@@ -59,12 +59,52 @@ final class RootModelObservationTests: XCTestCase {
         XCTAssertEqual(rootPublications, 0)
     }
 
+    func testHomeAndLibraryPublishNothingToTheRoot() {
+        var rootPublications = 0
+        var tabPublications: [String] = []
+        let subscriptions = [
+            models.objectWillChange.sink { rootPublications += 1 },
+            models.home.objectWillChange.sink { tabPublications.append("home") },
+            models.library.objectWillChange.sink { tabPublications.append("library") }
+        ]
+        defer { subscriptions.forEach { $0.cancel() } }
+
+        models.home.sections = []
+        models.library.items = []
+
+        XCTAssertEqual(Set(tabPublications), ["home", "library"])
+        XCTAssertEqual(rootPublications, 0)
+    }
+
     func testSearchTabShowsResultsWithoutTheRoot() async throws {
+        try await assertShowsResultsWithoutTheRoot(models.search) {
+            SearchView(viewModel: $0.search, showDiscover: false, onContentClick: { _, _ in })
+        }
+    }
+
+    func testNativeSearchTabShowsResultsWithoutTheRoot() async throws {
+        try await assertShowsResultsWithoutTheRoot(models.search) {
+            NativeSearchView(
+                viewModel: $0.search, showDiscover: false, forcedLayoutMode: .linear, onContentClick: { _, _ in }
+            )
+        }
+    }
+
+    func testNetflixSearchTabShowsResultsWithoutTheRoot() async throws {
+        try await assertShowsResultsWithoutTheRoot(models.netflixSearch) {
+            NetflixSearchView(viewModel: $0.netflixSearch, showDiscover: false, onContentClick: { _, _ in })
+        }
+    }
+
+    private func assertShowsResultsWithoutTheRoot(
+        _ search: any RootTestSearchModel,
+        @ViewBuilder tab: @escaping (TVTabModels) -> some View
+    ) async throws {
         var rootEvaluations = 0
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(
-            rootView: RootStandIn(models: self.models) { rootEvaluations += 1 }
+            rootView: RootStandIn(models: self.models, onEvaluation: { rootEvaluations += 1 }, tab: tab)
         )
         window.isHidden = false
         defer { window.isHidden = true }
@@ -72,7 +112,7 @@ final class RootModelObservationTests: XCTestCase {
         XCTAssertEqual(rootEvaluations, 1)
         XCTAssertEqual(cardCount(in: window), 0)
 
-        models.search.searchText = "Du"
+        search.searchText = "Du"
         try await waitUntil { cardCount(in: window) == 1 }
         repository.finish()
         try await waitUntil { cardCount(in: window) == 2 }
@@ -84,7 +124,8 @@ final class RootModelObservationTests: XCTestCase {
         property is StateObject<Model> || property is ObservedObject<Model> || property is EnvironmentObject<Model>
     }
 
-    /// The focusable cards of the results grid, the only scroll view of a search without history.
+    /// The focusable cards of the results grid. Netflix Search's list of titles is a scroll view too,
+    /// but its rows are not reported.
     private func cardCount(in view: UIView) -> Int {
         guard let grid = view as? UIScrollView else { return view.subviews.reduce(0) { $0 + cardCount(in: $1) } }
         return focusableCount(in: grid)
@@ -105,14 +146,23 @@ final class RootModelObservationTests: XCTestCase {
     }
 }
 
-/// Keeps the tab models as `ContentView` does, with the Search tab under it.
-private struct RootStandIn: View {
+@MainActor
+private protocol RootTestSearchModel: AnyObject {
+    var searchText: String { get set }
+}
+
+extension SearchViewModel: RootTestSearchModel {}
+extension NetflixSearchViewModel: RootTestSearchModel {}
+
+/// Keeps the tab models as `ContentView` does, with a Search tab under it.
+private struct RootStandIn<Tab: View>: View {
     @StateObject var models: TVTabModels
     let onEvaluation: () -> Void
+    @ViewBuilder let tab: (TVTabModels) -> Tab
 
     var body: some View {
         let _ = onEvaluation()
-        SearchView(viewModel: models.search, showDiscover: false, onContentClick: { _, _ in })
+        tab(models)
     }
 }
 
