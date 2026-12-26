@@ -13054,8 +13054,9 @@ private struct TvDetailsEpisodes: View {
         snapshot providedSnapshot: WatchedSnapshot? = nil
     ) {
         var ledgerEvidenceChanged = false
-        if refreshCompletedLedgerEvidence || !hasCachedCompletedLedgerEvidence {
-            let latestEvidence = EpisodeSpoilerPolicy.completedLedgerEpisodeKeysByContentID()
+        if refreshCompletedLedgerEvidence || !hasCachedCompletedLedgerEvidence
+            || !EpisodeSpoilerPolicy.completedLedgerEvidence(completedLedgerEpisodeKeysByContentID, isFor: meta) {
+            let latestEvidence = EpisodeSpoilerPolicy.completedLedgerEpisodeKeysByContentID(for: meta)
             ledgerEvidenceChanged = !hasCachedCompletedLedgerEvidence
                 || latestEvidence != completedLedgerEpisodeKeysByContentID
             completedLedgerEpisodeKeysByContentID = latestEvidence
@@ -15427,8 +15428,9 @@ private struct TvStreamPickerOverlay: View {
 
     private func refreshSpoilerEvidence(refreshCompletedLedgerEvidence: Bool = false) {
         var ledgerEvidenceChanged = false
-        if refreshCompletedLedgerEvidence || !hasCachedCompletedLedgerEvidence {
-            let latestEvidence = EpisodeSpoilerPolicy.completedLedgerEpisodeKeysByContentID()
+        if refreshCompletedLedgerEvidence || !hasCachedCompletedLedgerEvidence
+            || !EpisodeSpoilerPolicy.completedLedgerEvidence(completedLedgerEpisodeKeysByContentID, isFor: meta) {
+            let latestEvidence = EpisodeSpoilerPolicy.completedLedgerEpisodeKeysByContentID(for: meta)
             ledgerEvidenceChanged = !hasCachedCompletedLedgerEvidence
                 || latestEvidence != completedLedgerEpisodeKeysByContentID
             completedLedgerEpisodeKeysByContentID = latestEvidence
