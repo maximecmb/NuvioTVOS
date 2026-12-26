@@ -22,6 +22,10 @@ final class AccountReturnPushTests: XCTestCase {
         savedSession = SessionStore().load()
         profileContext = ProfileTestContextSnapshot()
         URLProtocol.registerClass(AccountServerStub.self)
+        // Continue Watching looks titles up on a session of its own, which ignores registered classes.
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AccountServerStub.self]
+        CinemetaCatalogRepository.setNetworkSessionForTesting(URLSession(configuration: configuration))
         AccountServerStub.reset(rows: [
             "sync_pull_profiles": [["profile_index": 1, "name": "Viewer"]],
             "sync_pull_library": [["content_id": "tt1", "content_type": "movie", "name": "One", "genres": [], "added_at": 1_700_000_000_000]],
@@ -51,11 +55,15 @@ final class AccountReturnPushTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        // Each pull schedules this rebuild, and signing out cancels it: run it, to see what it asks for.
+        await ContinueWatchingBuilder.rebuild(reason: "test")
+        XCTAssertEqual(AccountServerStub.strayRequests, [], "requests to another host than the account's")
         manager?.authStateChanged(.signedOut)
         manager = nil
         AccountServerStub.onRequest = nil
         WatchProgressLedger.eraseProfile(profileID)
         URLProtocol.unregisterClass(AccountServerStub.self)
+        CinemetaCatalogRepository.setNetworkSessionForTesting(nil)
         profileContext.restore()
         ProfileManagerTestDefaults.cleanIsolatedProfileScopes([profileID])
         LibraryStore.eraseProfile(profileID)
@@ -200,9 +208,10 @@ final class AccountReturnPushTests: XCTestCase {
     }
 
     func testProgressSavedWithoutAnAnnouncementIsSent() async throws {
+        // At position 0 it is not a title to resume, so Continue Watching looks nothing up for it.
         WatchProgressLedger.upsert(WatchProgressRecord(
             progressKey: "tt3", contentId: "tt3", contentType: "movie", videoId: "tt3", season: nil, episode: nil,
-            position: 600, duration: 6_000, lastWatchedAt: Date(), isPendingPush: true
+            position: 0, duration: 6_000, lastWatchedAt: Date(), isPendingPush: true
         ), profileId: profileID)
         try await pull { manager.forcePull() }
         XCTAssertEqual(AccountServerStub.writes, ["sync_push_watch_progress"])
@@ -229,10 +238,12 @@ final class AccountReturnPushTests: XCTestCase {
 }
 
 /// Answers for the test account server on `URLSession.shared`. A pull reads back what was pushed.
+/// There and on the catalog's session, a request to another host is kept in `strayRequests` and fails.
 private final class AccountServerStub: URLProtocol {
     static let host = "account-return-test.invalid"
     private static let lock = NSLock()
     private static var log: [String] = []
+    private static var strays: [String] = []
     private static var failingNames: Set<String> = []
     private static var answers: [String: Any] = [:]
     /// Called on the loading thread, before the answer.
@@ -241,6 +252,7 @@ private final class AccountServerStub: URLProtocol {
         get { lock.withLock { log } }
         set { lock.withLock { log = newValue } }
     }
+    static var strayRequests: [String] { lock.withLock { strays } }
     static var rows: [String: Any] {
         get { lock.withLock { answers } }
         set { lock.withLock { answers = newValue } }
@@ -250,13 +262,18 @@ private final class AccountServerStub: URLProtocol {
         set { lock.withLock { failingNames = newValue } }
     }
     static var writes: [String] { requests.filter { $0.hasPrefix("sync_push_") || $0.hasPrefix("sync_delete_") } }
-    static func reset(rows newRows: [String: Any]) { lock.withLock { (log, failingNames, answers) = ([], [], newRows) } }
+    static func reset(rows newRows: [String: Any]) { lock.withLock { (log, strays, failingNames, answers) = ([], [], [], newRows) } }
 
-    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
+    override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
 
     override func startLoading() {
+        guard request.url!.host == Self.host else {
+            Self.lock.withLock { Self.strays.append(request.url!.absoluteString) }
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         let name = request.url!.lastPathComponent
         Self.onRequest?(name)
         let params = request.httpBodyStream.map(Self.object(from:)) ?? [:]
