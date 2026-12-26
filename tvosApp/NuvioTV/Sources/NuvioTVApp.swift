@@ -218,6 +218,31 @@ enum TVHomeDebugTrace {
         logger.notice("\(text, privacy: .public)")
     }
 
+    // Not behind `enabled`: the system's tools read these from a plain launch. No message,
+    // so nothing is built or printed when nobody records.
+    private static let signposter = OSSignposter(subsystem: "com.pyksel.nuviotvos", category: .pointsOfInterest)
+    private static var rowChange: OSSignpostIntervalState?
+
+    /// `RowChange`: from the focus callback that moves Home to another row until focus has
+    /// rested there. A move that comes before the rest ends the one before it, so each move
+    /// is one begin and one end. Main thread only. Both return the signposts they emitted:
+    /// a test cannot read them back from the process's own log store.
+    @discardableResult
+    static func beginRowChange(from row: Int, to newRow: Int) -> Int {
+        guard row != newRow else { return 0 }
+        let ended = endRowChange()
+        rowChange = signposter.beginInterval("RowChange", id: signposter.makeSignpostID())
+        return ended + 1
+    }
+
+    @discardableResult
+    static func endRowChange() -> Int {
+        guard let state = rowChange else { return 0 }
+        rowChange = nil
+        signposter.endInterval("RowChange", state)
+        return 1
+    }
+
     @discardableResult
     static func measure<T>(_ label: @autoclosure () -> String, thresholdMs: Double = 15.0, block: () throws -> T) rethrows -> T {
 #if NUVIO_SIDEBAR_WATCHDOG
@@ -9989,6 +10014,7 @@ struct TVHomeView: View {
                                         // Focus rests: the rows the run kept go with the redraw below
                                         // (or the next one, when focus came back to the row it left).
                                         focusWork.rowsBuiltDuringRun.removeAll()
+                                        TVHomeDebugTrace.endRowChange()
                                         guard isActive, !isFullScreenOverlayPresented else { return }
                                         var transaction = Transaction(animation: nil)
                                         transaction.disablesAnimations = true
@@ -13494,6 +13520,7 @@ struct TVHomeView: View {
                     TVHomeDebugTrace.log(
                         "🎯 [PLACEHOLDER_ROW_FOCUS] section=\(section.id) targetRow=\(index) currentRow=\(focusedRowIndex) changedRow=\(changedRow) isFastScrolling=\(isFastScrolling)"
                     )
+                    TVHomeDebugTrace.beginRowChange(from: focusedRowIndex, to: index)
                     focusedSectionId = section.id
                     if changedRow {
                         focusedRowIndex = index
@@ -13564,6 +13591,7 @@ struct TVHomeView: View {
                     TVHomeDebugTrace.log(
                         "🎯 [FOLDER_ROW_FOCUS] section=\(section.id) targetRow=\(index) currentRow=\(focusedRowIndex) changedRow=\(changedRow) isFastScrolling=\(isFastScrolling)"
                     )
+                    TVHomeDebugTrace.beginRowChange(from: focusedRowIndex, to: index)
                     focusedSectionId = section.id
                     if changedRow {
                         focusedRowIndex = index
@@ -13680,6 +13708,7 @@ struct TVHomeView: View {
                     TVHomeDebugTrace.log(
                         "home.focus.begin section=\(section.id) meta=\(meta.id) changedRow=\(changedRow) fromRow=\(focusedRowIndex) toRow=\(index)"
                     )
+                    TVHomeDebugTrace.beginRowChange(from: focusedRowIndex, to: index)
                     focusedSectionId = section.id
                     if changedRow {
                         focusedRowIndex = index
