@@ -69,9 +69,24 @@ final class StreamBadgeRulesAnnouncementTests: XCTestCase {
         await assertAnnounced(1, "changed setting")
     }
 
-    private func rules(_ name: String) -> String {
+    /// The system may clear the badge images, and saving the rules is what asks for them again.
+    func testAMissingImageIsAskedForWhenTheSameRulesAreSaved() async {
+        let missing = rules("4K", image: "https://\(BadgeImageStub.host)/\(profileID).png")
+        // Put where rules used to be kept: stored without a save, so nothing asked for the image yet.
+        ProfileSettings.store(for: profileID).set(missing, forKey: SettingsKey.streamBadgeRules)
+        let asked = expectation(description: "image asked for")
+        BadgeImageStub.asked = asked
+        URLProtocol.registerClass(BadgeImageStub.self)
+        defer { URLProtocol.unregisterClass(BadgeImageStub.self) }
+
+        StreamBadgeSettingsStore.saveRawRulesJSON(missing, for: profileID)
+        await assertAnnounced(0, "same rules")
+        await fulfillment(of: [asked], timeout: 30)
+    }
+
+    private func rules(_ name: String, image: String = "") -> String {
         #"{"imports":[{"sourceUrl":"https://badges.invalid/pack.json","groups":[],"isActive":true,"#
-            + #""filters":[{"name":"\#(name)","pattern":"\#(name)"}]}]}"#
+            + #""filters":[{"name":"\#(name)","pattern":"\#(name)","imageURL":"\#(image)"}]}]}"#
     }
 
     private func pullSettings() async throws {
@@ -112,5 +127,20 @@ private final class SettingsPullStub: URLProtocol {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// Stands in for the server of a badge image, and has no image to give.
+private final class BadgeImageStub: URLProtocol {
+    static let host = "badge-images.invalid"
+    static var asked: XCTestExpectation?
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        Self.asked?.fulfill()
+        client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
     }
 }
