@@ -1964,6 +1964,7 @@ struct PlayerControls: View {
     private var finiteTimelineBar: some View {
         PlayerTimelineBar(
             clock: viewModel.clock,
+            ticks: viewModel.clock.ticks(controlsVisible: isControlsLayerVisible),
             isTimelineFocused: isTimelineFocused,
             isScrubbing: viewModel.isScrubbing,
             isHoldingSeek: viewModel.isHoldingSeek,
@@ -1979,6 +1980,7 @@ struct PlayerControls: View {
             // overlay never participates in controls layout or hit testing.
             SeekPreviewTimelineCard(
                 clock: viewModel.clock,
+                ticks: viewModel.clock.ticks(controlsVisible: isControlsLayerVisible),
                 isScrubbing: viewModel.isScrubbing,
                 isHoldingSeek: viewModel.isHoldingSeek,
                 pendingSeekDelta: viewModel.pendingSeekDelta,
@@ -2922,7 +2924,8 @@ final class PlayerQuickMenuRowButton: UIControl {
 }
 
 private struct SeekPreviewTimelineCard: View {
-    @ObservedObject var clock: PlaybackClock
+    let clock: PlaybackClock
+    @ObservedObject var ticks: PlaybackClock
     let isScrubbing: Bool
     var isHoldingSeek: Bool = false
     let pendingSeekDelta: Double
@@ -2964,6 +2967,17 @@ private struct SeekPreviewTimelineCard: View {
 }
 
 // MARK: - Isolated Timeline Bar
+
+extension PlaybackClock {
+    /// Never written.
+    private static let stopped = PlaybackClock()
+
+    /// The clock whose ticks evaluate a view of the controls again: this one while they show, one
+    /// that never ticks while they stay mounted at zero opacity.
+    func ticks(controlsVisible: Bool) -> PlaybackClock {
+        controlsVisible ? self : .stopped
+    }
+}
 
 enum PlayerFinishEstimate {
     static func date(now: Date, position: Double, duration: Double, speed: Double) -> Date? {
@@ -3246,7 +3260,9 @@ struct PlayerLiveTimelineBar: View {
 }
 
 private struct PlayerTimelineBar: View {
-    @ObservedObject var clock: PlaybackClock
+    let clock: PlaybackClock
+    /// `clock` while the controls show (`PlaybackClock.ticks(controlsVisible:)`).
+    @ObservedObject var ticks: PlaybackClock
     let isTimelineFocused: Bool
     let isScrubbing: Bool
     var isHoldingSeek: Bool = false
@@ -3431,6 +3447,8 @@ private struct PlayerTimelineBar: View {
                 .foregroundColor(.white.opacity(isTimelineFocused ? 0.82 : 0.54))
             }
         }
+        // At the position at once when the controls show, not moved there from where it stopped.
+        .animation(nil, value: ticks === clock)
     }
 }
 
