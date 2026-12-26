@@ -11,13 +11,24 @@ enum LocalDebridCacheStatus: Sendable {
     case unknown
 }
 
-private actor RealDebridAvailabilityCache {
+actor RealDebridAvailabilityCache {
     static let shared = RealDebridAvailabilityCache()
     private var cache: [String: (item: LocalDebridCachedItem?, expiresAt: Date)] = [:]
     private var lastRequestTime = Date.distantPast
-    private let minimumRequestInterval: TimeInterval = 1.0 // Real-Debrid rate limit: 1 req/sec
+    let minimumRequestInterval: TimeInterval = 1.0 // Real-Debrid rate limit: 1 req/sec
     private var isEndpointDisabled = false
     private var disabledUntil = Date.distantPast
+    /// The pacer's clock and its sleep, replaced in tests.
+    private let pacerNow: @Sendable () -> Date
+    private let pacerSleep: @Sendable (TimeInterval) async -> Void
+
+    init(
+        now: @escaping @Sendable () -> Date = { Date() },
+        sleep: @escaping @Sendable (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
+    ) {
+        pacerNow = now
+        pacerSleep = sleep
+    }
 
     func isAvailable() -> Bool {
         if isEndpointDisabled && Date() < disabledUntil {
@@ -66,13 +77,14 @@ private actor RealDebridAvailabilityCache {
     }
 
     func waitPacer() async {
-        let now = Date()
-        let elapsed = now.timeIntervalSince(lastRequestTime)
-        if elapsed < minimumRequestInterval {
-            let delay = minimumRequestInterval - elapsed
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        // A check that slept reads the stamp again: another one that woke at the same
+        // instant may have just left. A cancelled check sleeps no more, as before.
+        while !Task.isCancelled {
+            let elapsed = pacerNow().timeIntervalSince(lastRequestTime)
+            guard elapsed < minimumRequestInterval else { break }
+            await pacerSleep(minimumRequestInterval - elapsed)
         }
-        lastRequestTime = Date()
+        lastRequestTime = pacerNow()
     }
 }
 
