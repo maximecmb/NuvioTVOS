@@ -112,6 +112,7 @@ struct PlayerControls: View {
                 VStack {
                     Spacer(minLength: 0)
                     bottomControls
+                        .environment(\.playerControlsVisible, isControlsLayerVisible)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
