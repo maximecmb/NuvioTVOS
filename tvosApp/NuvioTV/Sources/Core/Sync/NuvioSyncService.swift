@@ -107,6 +107,28 @@ enum ProfileSettingsSnapshot {
     }
 }
 
+/// Starts the account pull an idle refresh asks for, or holds it until the player closes.
+@MainActor
+final class IdleAccountRefresh {
+    private let player: FullScreenPlayback
+    private var playerClosed: AnyCancellable?
+
+    init(player: FullScreenPlayback = .shared) {
+        self.player = player
+    }
+
+    func request(isDue: @escaping (_ isPlayerOpen: Bool) -> Bool, pull: @escaping () -> Void) {
+        if isDue(player.isOpen) {
+            pull()
+        } else if isDue(false) {
+            // Asked again then: the account may have been pulled or changed meanwhile.
+            playerClosed = player.$isOpen.first { !$0 }.sink { _ in
+                if isDue(false) { pull() }
+            }
+        }
+    }
+}
+
 /// A flag one thread sets and another clears, for coalescing work that is queued across threads.
 final class PendingSettingsChangeCheck: @unchecked Sendable {
     private let lock = NSLock()
@@ -225,6 +247,7 @@ final class NuvioSyncManager: ObservableObject {
     private var activePullKey: String?
     /// A refresh that arrived while a pull was running, replayed on completion.
     private var pendingResyncRequested = false
+    private let idleRefresh = IdleAccountRefresh()
     /// Explicit force requests must replay without the passive refresh floor.
     private var pendingForcedResyncKey: String?
     private var automaticAccountPullRetryCount = 0
@@ -595,6 +618,9 @@ final class NuvioSyncManager: ObservableObject {
     /// has not completed is refreshed only once that pull has failed without a
     /// visible error (the error has its own Retry). Never replace an in-flight pull.
     ///
+    /// Under the player, a refresh that comes due waits until it closes: playback must
+    /// not compete with a sync nobody sees.
+    ///
     /// Rate-limited per account+profile, matching the Android client's
     /// `FORCE_RESYNC_MIN_INTERVAL_MS`. Returning to Home is a hint that the row
     /// may be stale, not an instruction to re-download the account: every
@@ -603,27 +629,34 @@ final class NuvioSyncManager: ObservableObject {
     /// window the row keeps rendering from the local ledger, which a local edit
     /// updates immediately anyway.
     func refreshAccountIfIdle() {
-        guard let key = currentSyncKey() else { return }
-        guard Self.shouldRefreshIdleAccount(
-            completedInitialPull: completedInitialPullKeys.contains(key),
-            // The profile picker's own recovery holds the gate without a `pullTask`.
-            isPulling: pullTask != nil || isPullingAccountProfiles,
-            hasVisibleError: profileSyncError != nil,
-            lastPulledAt: lastCompletedPullAt[key],
-            now: Date()
-        ) else { return }
-        schedulePull(force: true)
+        idleRefresh.request(isDue: { [weak self] isPlayerOpen in
+            guard let self, let key = self.currentSyncKey() else { return false }
+            return Self.shouldRefreshIdleAccount(
+                completedInitialPull: self.completedInitialPullKeys.contains(key),
+                // The profile picker's own recovery holds the gate without a `pullTask`.
+                isPulling: self.pullTask != nil || self.isPullingAccountProfiles,
+                hasVisibleError: self.profileSyncError != nil,
+                isPlayerOpen: isPlayerOpen,
+                lastPulledAt: self.lastCompletedPullAt[key],
+                now: Date()
+            )
+        }, pull: { [weak self] in
+            self?.schedulePull(force: true)
+        })
     }
 
     nonisolated static func shouldRefreshIdleAccount(
         completedInitialPull: Bool,
         isPulling: Bool,
         hasVisibleError: Bool,
+        isPlayerOpen: Bool,
         lastPulledAt: Date?,
         now: Date
     ) -> Bool {
         guard !isPulling else { return false }
         if !completedInitialPull, hasVisibleError { return false }
+        // A failed first pull is retried even then: a film must not leave the account unsynced.
+        if completedInitialPull, isPlayerOpen { return false }
         guard let lastPulledAt else { return completedInitialPull }
         return now.timeIntervalSince(lastPulledAt) >= minimumRefreshInterval
     }
