@@ -418,7 +418,7 @@ struct StreamQualityTags: Equatable, Codable, Sendable {
 enum LastStreamQualityStore {
     private static let prefix = "nuvio.tv.lastStreamQuality."
     private static let storageDirectoryName = "lastStreamQuality"
-    private static let maxEntries = 200
+    static let maxEntries = 200
     private static let lock = NSLock()
 
     static func save(metaId: String, tags: StreamQualityTags, profileId: String? = nil) {
@@ -432,7 +432,7 @@ enum LastStreamQualityStore {
 
         var records = loadRecords(profileId: profileId)
         records[trimmedId] = tags
-        persistRecords(records, profileId: profileId)
+        persistRecords(records, profileId: profileId, keeping: trimmedId)
 
         // Clear legacy UserDefaults key if present
         defaults(for: profileId).removeObject(forKey: prefix + trimmedId)
@@ -486,7 +486,7 @@ enum LastStreamQualityStore {
             if tags.resolution >= 720 {
                 var updated = records
                 updated[trimmedId] = tags
-                persistRecords(updated, profileId: profileId)
+                persistRecords(updated, profileId: profileId, keeping: trimmedId)
                 return tags
             }
             return nil
@@ -544,13 +544,19 @@ enum LastStreamQualityStore {
         return migrated
     }
 
-    private static func persistRecords(_ records: [String: StreamQualityTags], profileId: String?) {
+    private static func persistRecords(_ records: [String: StreamQualityTags], profileId: String?, keeping savedId: String? = nil) {
         let key = storageKey(for: profileId)
         if records.isEmpty {
             LargePayloadStore.remove(key: key, directory: storageDirectoryName)
             return
         }
-        let bounded = Dictionary(uniqueKeysWithValues: records.prefix(maxEntries).map { ($0.key, $0.value) })
+        var bounded = Dictionary(uniqueKeysWithValues: records.prefix(maxEntries).map { ($0.key, $0.value) })
+        // A dictionary has no order, so its first entries are an arbitrary set: the title
+        // just saved takes the place of one of them when it was left out.
+        if let savedId, bounded[savedId] == nil, let saved = records[savedId], let dropped = bounded.keys.first {
+            bounded[dropped] = nil
+            bounded[savedId] = saved
+        }
         guard let data = try? JSONEncoder().encode(bounded) else { return }
         LargePayloadStore.write(data, key: key, directory: storageDirectoryName)
     }
