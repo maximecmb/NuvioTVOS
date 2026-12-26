@@ -215,7 +215,7 @@ final class NuvioSyncManager: ObservableObject {
     var completedAddonPullKeys: Set<String> = []
     /// When each account+profile last finished a pull, so a screen re-entry can
     /// tell "the user came back" from "the data is old".
-    private var lastCompletedPullAt: [String: Date] = [:]
+    var lastCompletedPullAt: [String: Date] = [:]
     /// Mirrors the Android client's force-resync floor. Short enough that a
     /// change made on a phone shows up on the next screen change, long enough
     /// that walking between tabs costs nothing.
@@ -253,6 +253,19 @@ final class NuvioSyncManager: ObservableObject {
     private let settingsChangeCheck = PendingSettingsChangeCheck()
     private var lastObservedNuvioWatchedGeneration = WatchedStore.nuvioSyncChangeGeneration
 
+    /// Off by default under XCTest (see `attach`). A test of the pull turns on the pull and
+    /// the upload of local snapshots; the other uploads stay off there.
+    private let isEnabled: Bool
+    private let bootstrapRetryDelays: [UInt64]
+
+    init(
+        isEnabled: Bool = NSClassFromString("XCTestCase") == nil,
+        bootstrapRetryDelays: [UInt64] = [0, 1, 2, 3, 4, 5]
+    ) {
+        self.isEnabled = isEnabled
+        self.bootstrapRetryDelays = bootstrapRetryDelays
+    }
+
     private func snapshotSettingsKeys(for profileId: String?) -> [String: Any] {
         ProfileSettingsSnapshot.capture(for: profileId)
     }
@@ -273,7 +286,7 @@ final class NuvioSyncManager: ObservableObject {
         // Never attach the live app's sync manager to a signed-in account during
         // XCTest runs, where unit tests mutate UserDefaults / ProfileSettings on
         // the active profile in the same test-host process.
-        guard NSClassFromString("XCTestCase") == nil else { return }
+        guard isEnabled else { return }
         // `onAppear` may run again after SwiftUI rebuilds the root. Refresh the
         // dependencies even though notification observers only attach once.
         self.authManager = authManager
@@ -1043,7 +1056,7 @@ final class NuvioSyncManager: ObservableObject {
     }
 
     private func schedulePull(force: Bool = false) {
-        guard NSClassFromString("XCTestCase") == nil else { return }
+        guard isEnabled else { return }
         guard AuthConfig.isConfigured else {
             Self.accountSyncDiagnostic = "backend not configured"
             return
@@ -1464,7 +1477,7 @@ final class NuvioSyncManager: ObservableObject {
     private func bootstrapAccount(
         authManager: AuthManager
     ) async throws -> (session: AuthSession, profiles: [RemoteProfile]) {
-        let delays: [UInt64] = [0, 1, 2, 3, 4, 5]
+        let delays = bootstrapRetryDelays
         var lastError: Error = AuthError(message: "The account session is not ready yet.")
         var attemptedDeviceRegistration = false
 
@@ -2220,7 +2233,7 @@ final class NuvioSyncManager: ObservableObject {
     }
 
     private func pushLocalSnapshots(scopes: SyncPushScope = .all) async {
-        guard NSClassFromString("XCTestCase") == nil else { return }
+        guard isEnabled else { return }
         guard let authManager, let profileViewModel else { return }
         guard let key = currentSyncKey(), completedInitialPullKeys.contains(key) else { return }
         guard let session = await authManager.validSessionForSync() else { return }
