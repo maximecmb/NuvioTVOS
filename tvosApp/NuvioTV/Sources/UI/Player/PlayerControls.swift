@@ -4072,6 +4072,13 @@ struct PlayerSettingsPanel: View {
     @ObservedObject var viewModel: PlayerViewModel
     let didReportPlaybackStarted: Bool
     var onClose: () -> Void
+    /// The subtitle page's two readings, replaceable so that a test can count them.
+    var subtitleOptions: @MainActor (PlayerViewModel, SubtitleSelectionSlot) -> [SubtitlePanelOption] = {
+        subtitlePanelOptions(for: $0, slot: $1)
+    }
+    var orderedLanguages: @MainActor ([SubtitlePanelOption]) -> [(name: String, count: Int)] = {
+        PlayerSettingsPanel.languageGroups(in: $0)
+    }
 
     private enum Tab: String, CaseIterable, Hashable {
         case titles = "Titles"
@@ -4451,9 +4458,13 @@ struct PlayerSettingsPanel: View {
     // MARK: Subtitles page
 
     private var subtitlesPage: some View {
-        HStack(alignment: .top, spacing: 56) {
-            languagesColumn
-            subtitlesColumn
+        // Runs on every focus move and every player tick: both columns read one snapshot
+        // instead of each building the options and ordering their languages again.
+        let options = visibleOptions
+        let languages = orderedLanguages(options)
+        return HStack(alignment: .top, spacing: 56) {
+            languagesColumn(languages)
+            subtitlesColumn(options, language: resolvedLanguage(in: options, firstLanguage: languages.first?.name))
             if isPickingFont {
                 fontPickerColumn
             } else {
@@ -4464,7 +4475,7 @@ struct PlayerSettingsPanel: View {
     }
 
     private var allOptions: [SubtitlePanelOption] {
-        subtitlePanelOptions(for: viewModel, slot: subtitleSlot)
+        subtitleOptions(viewModel, subtitleSlot)
     }
 
     private var visibleOptions: [SubtitlePanelOption] {
@@ -4475,10 +4486,6 @@ struct PlayerSettingsPanel: View {
 
     /// Language groups for the left column: the user's preferred subtitle
     /// languages in saved priority order, then every other language alphabetically.
-    private var languages: [(name: String, count: Int)] {
-        Self.languageGroups(in: visibleOptions)
-    }
-
     static func languageGroups(
         in options: [SubtitlePanelOption],
         preferredLanguages: [String] = SubtitleLanguagePreferences.orderedFromDefaults(),
@@ -4495,10 +4502,14 @@ struct PlayerSettingsPanel: View {
     }
 
     private var effectiveLanguage: String? {
-        resolvedLanguage(in: visibleOptions)
+        let options = visibleOptions
+        return resolvedLanguage(in: options, firstLanguage: orderedLanguages(options).first?.name)
     }
 
-    private func resolvedLanguage(in options: [SubtitlePanelOption]) -> String? {
+    private func resolvedLanguage(
+        in options: [SubtitlePanelOption],
+        firstLanguage: @autoclosure () -> String?
+    ) -> String? {
         if let selectedLanguage, options.contains(where: { $0.language == selectedLanguage }) {
             return selectedLanguage
         }
@@ -4507,7 +4518,7 @@ struct PlayerSettingsPanel: View {
         }
         // This fallback is used only before the panel establishes its selected
         // language on appear. Preserve the built-in-first ordering.
-        return Self.languageGroups(in: options).first?.name
+        return firstLanguage()
     }
 
     private var subtitlesAreOff: Bool {
@@ -4520,7 +4531,7 @@ struct PlayerSettingsPanel: View {
         }
     }
 
-    private var languagesColumn: some View {
+    private func languagesColumn(_ languages: [(name: String, count: Int)]) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             columnHeader("Languages")
             subtitleSlotPicker
@@ -4638,13 +4649,8 @@ struct PlayerSettingsPanel: View {
         .focusEffectDisabledIfAvailable()
     }
 
-    private var subtitlesColumn: some View {
-        // `effectiveLanguage` used to be evaluated once per option. Its getter
-        // rebuilds/sorts the language list, producing O(n²) work on every focus
-        // move and every player tick. Resolve one immutable snapshot instead.
-        let optionsSnapshot = visibleOptions
-        let language = resolvedLanguage(in: optionsSnapshot)
-        let options = optionsSnapshot.filter { $0.language == language }
+    private func subtitlesColumn(_ allOptions: [SubtitlePanelOption], language: String?) -> some View {
+        let options = allOptions.filter { $0.language == language }
         return VStack(alignment: .leading, spacing: 18) {
             columnHeader("Subtitles")
             if viewModel.isLoadingExternalSubtitles {
