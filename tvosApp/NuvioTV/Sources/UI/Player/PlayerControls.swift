@@ -1879,14 +1879,18 @@ struct PlayerControls: View {
     }
 
     private var subtitleLanguageGroups: [SubtitleLanguageGroup] {
-        groupedSubtitleLanguages(from: subtitlePickerOptions)
+        Self.groupedSubtitleLanguages(from: subtitlePickerOptions)
     }
 
     private var secondarySubtitleLanguageGroups: [SubtitleLanguageGroup] {
-        groupedSubtitleLanguages(from: subtitlePanelOptions(for: viewModel, slot: .secondary, includeGenerated: false))
+        Self.groupedSubtitleLanguages(from: subtitlePanelOptions(for: viewModel, slot: .secondary, includeGenerated: false))
     }
 
-    private func groupedSubtitleLanguages(from options: [SubtitlePanelOption]) -> [SubtitleLanguageGroup] {
+    static func groupedSubtitleLanguages(
+        from options: [SubtitlePanelOption],
+        preferredLanguages: [String] = SubtitleLanguagePreferences.orderedFromDefaults(),
+        matchRank: (String, String) -> Int? = { SubtitleLanguagePreferences.matchRank($0, target: $1) }
+    ) -> [SubtitleLanguageGroup] {
         var groups: [String: [SubtitlePanelOption]] = [:]
         var order: [String] = []
         for option in options {
@@ -1896,28 +1900,7 @@ struct PlayerControls: View {
             }
             groups[option.language, default: []].append(option)
         }
-        let preferredLanguages = SubtitleLanguagePreferences.orderedFromDefaults()
-        let sortedLanguages = order.sorted { lhs, rhs in
-            let lhsRank = preferredLanguages.enumerated().compactMap { idx, target in
-                SubtitleLanguagePreferences.matchRank(lhs, target: target).map { (idx, $0) }
-            }.min(by: <)
-            let rhsRank = preferredLanguages.enumerated().compactMap { idx, target in
-                SubtitleLanguagePreferences.matchRank(rhs, target: target).map { (idx, $0) }
-            }.min(by: <)
-            switch (lhsRank, rhsRank) {
-            case let (left?, right?) where left != right:
-                return left < right
-            case (_?, nil):
-                return true
-            case (nil, _?):
-                return false
-            default:
-                break
-            }
-            return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
-        }
-
-        return sortedLanguages.map { lang in
+        return SubtitleLanguagePreferences.menuOrder(order, preferredLanguages: preferredLanguages, matchRank: matchRank).map { lang in
             SubtitleLanguageGroup(language: lang, options: groups[lang] ?? [])
         }
     }
@@ -3901,6 +3884,36 @@ enum SubtitleLanguageDisplay {
     }
 }
 
+extension SubtitleLanguagePreferences {
+    /// The order both subtitle menus list languages in: the preferred ones first, in priority
+    /// order, then the others by name. Ranks are computed before the sort, once per language:
+    /// a rank reads the name against every preferred language.
+    static func menuOrder(
+        _ languages: [String],
+        preferredLanguages: [String],
+        matchRank: (String, String) -> Int?
+    ) -> [String] {
+        let ranked = languages.map { language in
+            (name: language, rank: preferredLanguages.enumerated().compactMap { idx, target in
+                matchRank(language, target).map { (idx, $0) }
+            }.min(by: <))
+        }
+        return ranked.sorted { lhs, rhs in
+            switch (lhs.rank, rhs.rank) {
+            case let (left?, right?) where left != right:
+                return left < right
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            default:
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+        }
+        .map(\.name)
+    }
+}
+
 enum SubtitleMenuFormatter {
     static func sanitizeSubtitleLabel(_ raw: String?) -> String? {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
@@ -4463,11 +4476,13 @@ struct PlayerSettingsPanel: View {
     /// Language groups for the left column: the user's preferred subtitle
     /// languages in saved priority order, then every other language alphabetically.
     private var languages: [(name: String, count: Int)] {
-        languageGroups(in: visibleOptions)
+        Self.languageGroups(in: visibleOptions)
     }
 
-    private func languageGroups(
-        in options: [SubtitlePanelOption]
+    static func languageGroups(
+        in options: [SubtitlePanelOption],
+        preferredLanguages: [String] = SubtitleLanguagePreferences.orderedFromDefaults(),
+        matchRank: (String, String) -> Int? = { SubtitleLanguagePreferences.matchRank($0, target: $1) }
     ) -> [(name: String, count: Int)] {
         var order: [String] = []
         var counts: [String: Int] = [:]
@@ -4475,28 +4490,8 @@ struct PlayerSettingsPanel: View {
             if counts[option.language] == nil { order.append(option.language) }
             counts[option.language, default: 0] += 1
         }
-        let preferredLanguages = SubtitleLanguagePreferences.orderedFromDefaults()
-        return order
+        return SubtitleLanguagePreferences.menuOrder(order, preferredLanguages: preferredLanguages, matchRank: matchRank)
             .map { (name: $0, count: counts[$0] ?? 0) }
-            .sorted { lhs, rhs in
-                let lhsRank = preferredLanguages.enumerated().compactMap { idx, target in
-                    SubtitleLanguagePreferences.matchRank(lhs.name, target: target).map { (idx, $0) }
-                }.min(by: <)
-                let rhsRank = preferredLanguages.enumerated().compactMap { idx, target in
-                    SubtitleLanguagePreferences.matchRank(rhs.name, target: target).map { (idx, $0) }
-                }.min(by: <)
-                switch (lhsRank, rhsRank) {
-                case let (left?, right?) where left != right:
-                    return left < right
-                case (_?, nil):
-                    return true
-                case (nil, _?):
-                    return false
-                default:
-                    break
-                }
-                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
-            }
     }
 
     private var effectiveLanguage: String? {
@@ -4512,7 +4507,7 @@ struct PlayerSettingsPanel: View {
         }
         // This fallback is used only before the panel establishes its selected
         // language on appear. Preserve the built-in-first ordering.
-        return languageGroups(in: options).first?.name
+        return Self.languageGroups(in: options).first?.name
     }
 
     private var subtitlesAreOff: Bool {
