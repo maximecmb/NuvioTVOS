@@ -1906,28 +1906,17 @@ struct PlayerControls: View {
     }
 
     private var orderedAudioTracks: [AudioTrack] {
-        let preferred = SubtitleLanguagePreferences.preferredAudioLanguage(meta: viewModel.activeMeta)
-        return viewModel.audioTracks.enumerated().sorted { lhs, rhs in
-            let lhsRank = preferred.flatMap { audioTrackMatchRank(lhs.element, matches: $0) }
-            let rhsRank = preferred.flatMap { audioTrackMatchRank(rhs.element, matches: $0) }
-            switch (lhsRank, rhsRank) {
-            case let (left?, right?) where left != right:
-                return left < right
-            case (_?, nil):
-                return true
-            case (nil, _?):
-                return false
-            default:
-                break
-            }
+        Self.orderedAudioTracks(
+            viewModel.audioTracks,
+            preferredLanguage: SubtitleLanguagePreferences.preferredAudioLanguage(meta: viewModel.activeMeta),
+            matchRank: audioTrackMatchRank
+        )
+    }
 
-            let lhsLanguage = lhs.element.languageName.isEmpty ? lhs.element.name : lhs.element.languageName
-            let rhsLanguage = rhs.element.languageName.isEmpty ? rhs.element.name : rhs.element.languageName
-            let comparison = lhsLanguage.localizedCaseInsensitiveCompare(rhsLanguage)
-            if comparison != .orderedSame { return comparison == .orderedAscending }
-            return lhs.offset < rhs.offset
-        }
-        .map(\.element)
+    static func orderedAudioTracks(
+        _ tracks: [AudioTrack], preferredLanguage: String?, matchRank: (AudioTrack, String) -> Int?
+    ) -> [AudioTrack] {
+        SubtitleLanguagePreferences.audioMenuOrder(tracks, preferredLanguage: preferredLanguage, matchRank: matchRank)
     }
 
     private func audioTrack(_ track: AudioTrack, matches language: String) -> Bool {
@@ -3912,6 +3901,37 @@ extension SubtitleLanguagePreferences {
         }
         .map(\.name)
     }
+
+    /// The order both audio menus list tracks in: the preferred language first, then the others
+    /// by name, in the stream's own order within a language. Each track is ranked once, before the sort.
+    static func audioMenuOrder(
+        _ tracks: [AudioTrack],
+        preferredLanguage: String?,
+        matchRank: (AudioTrack, String) -> Int?
+    ) -> [AudioTrack] {
+        let ranked = tracks.enumerated().map { offset, track in
+            (track: track, offset: offset, rank: preferredLanguage.flatMap { matchRank(track, $0) })
+        }
+        return ranked.sorted { lhs, rhs in
+            switch (lhs.rank, rhs.rank) {
+            case let (left?, right?) where left != right:
+                return left < right
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            default:
+                break
+            }
+
+            let lhsLanguage = lhs.track.languageName.isEmpty ? lhs.track.name : lhs.track.languageName
+            let rhsLanguage = rhs.track.languageName.isEmpty ? rhs.track.name : rhs.track.languageName
+            let comparison = lhsLanguage.localizedCaseInsensitiveCompare(rhsLanguage)
+            if comparison != .orderedSame { return comparison == .orderedAscending }
+            return lhs.offset < rhs.offset
+        }
+        .map(\.track)
+    }
 }
 
 enum SubtitleMenuFormatter {
@@ -5446,28 +5466,17 @@ struct PlayerSettingsPanel: View {
     /// alphabetically. Preserve the stream's original order within a language
     /// so commentary/Atmos/stereo variants do not jump around unexpectedly.
     private var orderedAudioTracks: [AudioTrack] {
-        let preferred = SubtitleLanguagePreferences.preferredAudioLanguage(meta: viewModel.activeMeta)
-        return viewModel.audioTracks.enumerated().sorted { lhs, rhs in
-            let lhsRank = preferred.flatMap { audioTrackMatchRank(lhs.element, matches: $0) }
-            let rhsRank = preferred.flatMap { audioTrackMatchRank(rhs.element, matches: $0) }
-            switch (lhsRank, rhsRank) {
-            case let (left?, right?) where left != right:
-                return left < right
-            case (_?, nil):
-                return true
-            case (nil, _?):
-                return false
-            default:
-                break
-            }
+        Self.orderedAudioTracks(
+            viewModel.audioTracks,
+            preferredLanguage: SubtitleLanguagePreferences.preferredAudioLanguage(meta: viewModel.activeMeta),
+            matchRank: audioTrackMatchRank
+        )
+    }
 
-            let lhsLanguage = lhs.element.languageName.isEmpty ? lhs.element.name : lhs.element.languageName
-            let rhsLanguage = rhs.element.languageName.isEmpty ? rhs.element.name : rhs.element.languageName
-            let comparison = lhsLanguage.localizedCaseInsensitiveCompare(rhsLanguage)
-            if comparison != .orderedSame { return comparison == .orderedAscending }
-            return lhs.offset < rhs.offset
-        }
-        .map(\.element)
+    static func orderedAudioTracks(
+        _ tracks: [AudioTrack], preferredLanguage: String?, matchRank: (AudioTrack, String) -> Int?
+    ) -> [AudioTrack] {
+        SubtitleLanguagePreferences.audioMenuOrder(tracks, preferredLanguage: preferredLanguage, matchRank: matchRank)
     }
 
     private func audioTrack(_ track: AudioTrack, matches language: String) -> Bool {
