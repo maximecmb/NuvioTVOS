@@ -1895,7 +1895,7 @@ struct ContentView: View {
     /// updates once the first screen has loaded. Out of `body`: its long chain of
     /// modifiers is all the type checker gets through in time.
     private func startAIOStreamsAndPlugins() {
-        AIOStreamsHost.shared.startIfWanted()
+        AIOStreamsHost.startWithNuvioIfWanted()
         Task(priority: .utility) {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             await PluginStore.shared.appBecameActive()
