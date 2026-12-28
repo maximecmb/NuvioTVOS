@@ -1067,8 +1067,8 @@ final class TVRowCardStaging {
     var isActive = false
 }
 
-/// The rows a grid layout's lazy stack holds at the moment. It takes down those far above the
-/// screen. Not observed: only a press of Back reads it.
+/// The rows a grid layout's lazy stack holds at the moment, or the cards one of its rows holds. It
+/// takes down those far off the screen. Not observed: only a press of Back reads it.
 final class TVHomeLazyRows {
     fileprivate var built: Set<String> = []
 
@@ -1082,9 +1082,12 @@ final class TVHomeLazyRows {
     /// taken it down; false when it is there to scroll to. SwiftUI's animated scroll goes by an
     /// estimate of where such a row is, and ended below it: the row was never built, the card
     /// Back asked focus for did not exist, and tvOS gave focus to a card of the second row.
+    /// The same goes for a card far along a row. `scrollView`: that row's, which tvOS may still be
+    /// scrolling for focus; its scroll would take the jump back.
     @MainActor
-    func jump(to id: String, using proxy: ScrollViewProxy) -> Bool {
+    func jump(to id: String, using proxy: ScrollViewProxy, stopping scrollView: UIScrollView? = nil) -> Bool {
         guard !built.contains(id) else { return false }
+        if let scrollView { scrollView.setContentOffset(scrollView.contentOffset, animated: false) }
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -1094,7 +1097,7 @@ final class TVHomeLazyRows {
     }
 }
 
-/// Records row `id` in `rows` while the lazy stack holds it.
+/// Records row, or card, `id` in `rows` while the lazy stack holds it.
 struct TVHomeLazyRowPresence: ViewModifier {
     let id: String
     let rows: TVHomeLazyRows
@@ -2166,6 +2169,9 @@ struct TVHomeCatalogGridSection: View {
     private var gridRows: Int { TVHomeLayout.effectiveGridRows(storedGridRows, layout: gridHomeLayout) }
     private var gridItemsPerRow: Int { TVHomeLayout.effectiveGridItemsPerRow(storedGridItemsPerRow, layout: gridHomeLayout) }
     @AppStorage(SettingsKey.posterLabels) private var posterLabels = false
+    /// The cards the row's lazy grid holds.
+    @State private var lazyCards = TVHomeLazyRows()
+    @State private var scrollBox = TVScrollViewBox()
     @Environment(\.cardAppearance) private var cardAppearance
     @Environment(\.tvAppLightPage) private var tvAppLightPage
     @Environment(\.tvAppRowTitleOnArt) private var titleOnArt
@@ -2227,6 +2233,7 @@ struct TVHomeCatalogGridSection: View {
             onSelect(item)
         }
         .disabled(restrictFocusToCardKey != nil && restrictFocusToCardKey != cardKey)
+        .modifier(TVHomeLazyRowPresence(id: cardKey, rows: lazyCards))
         .id(cardKey)
     }
 
@@ -2266,6 +2273,11 @@ struct TVHomeCatalogGridSection: View {
                         ) {
                             ForEach(previewItems, id: \.homeTitleIdentity) { posterCard(for: $0) }
                         }
+                        .background {
+                            TVScrollViewFinder(box: scrollBox)
+                                .frame(width: 1, height: 1)
+                                .allowsHitTesting(false)
+                        }
                     } else {
                         LazyVGrid(
                             columns: TVHomeGridLayout.gridColumns(itemsPerRow: gridItemsPerRow, scale: cardSizeScale),
@@ -2295,6 +2307,12 @@ struct TVHomeCatalogGridSection: View {
                 .scrollClipDisabledIfAvailable()
                 .onAppear { restoreHorizontalFocus(using: proxy) }
                 .onChange(of: initialFocusCardKey) { _, _ in restoreHorizontalFocus(using: proxy) }
+                // Back from far along the row: the lazy grid has taken the first card down, and
+                // Home asks for focus on it. A card still there is left to tvOS's own scroll.
+                .onChange(of: restrictFocusToCardKey) { _, key in
+                    guard showsAllItems, let key, key.hasPrefix("\(section.id)\u{1}") else { return }
+                    _ = lazyCards.jump(to: key, using: proxy, stopping: scrollBox.scrollView)
+                }
             }
         }
         // TV App's row starts at the safe area's edge, as the Apple TV app's does.
