@@ -66,6 +66,22 @@ final class TraktPrimaryLoginIsolationTests: XCTestCase {
         XCTAssertTrue(TraktSettingsStore.watchProgressSourceChosenByUser(in: secondary))
     }
 
+    func testTwoLoginsStayApart() async {
+        ProfileSettings.seedNewProfile(secondaryID)
+        activate(secondaryID, isPrimary: false)
+        signIn("secondary-token", in: secondary)
+
+        activate(primaryID, isPrimary: true)
+        signIn("primary-token-2", in: primary)
+        XCTAssertEqual(TraktKeychainStorage.shared.session(for: secondaryID)?.accessToken, "secondary-token")
+        TraktAuthStore.clearAuth(store: primary)
+
+        activate(secondaryID, isPrimary: false)
+        let tokens = await tokensSentByPlayback(in: secondary, profileID: secondaryID)
+        XCTAssertEqual(tokens, ["Bearer secondary-token"])
+        XCTAssertEqual(TraktKeychainStorage.shared.session(for: secondaryID)?.accessToken, "secondary-token")
+    }
+
     private func activate(_ id: String, isPrimary: Bool) {
         ProfileSettings.setActiveProfile(id, isPrimary: isPrimary)
         WatchedStore.setActiveProfile(id)
