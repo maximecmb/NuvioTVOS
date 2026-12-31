@@ -4981,11 +4981,11 @@ enum StreamPickerListBuilder {
             && (debridEnabled || cachedOnlyPreference)
     }
 
-    /// Whether the empty panel offers the add-on settings: only when no source add-on is
-    /// configured, where nothing else on the panel leads anywhere. Add-ons that found
-    /// nothing keep the panel as it is.
-    static func offersAddonSettings(emptyReason: StreamsEmptyStateReason?, isLoading: Bool) -> Bool {
-        emptyReason == .noAddonsConfigured && !isLoading
+    /// Whether the empty panel offers the add-on settings: only when no add-on
+    /// beyond the built-in ones is on, where nothing else on the panel leads anywhere.
+    /// Add-ons that found nothing keep the panel as it is.
+    static func offersAddonSettings(emptyReason: StreamsEmptyStateReason?) -> Bool {
+        emptyReason == .noAddonsConfigured
     }
 
     /// Filter + sort result shown in the picker list.
@@ -15135,7 +15135,7 @@ private struct TvStreamPickerOverlay: View {
     private func filterKey(_ addonId: String) -> String { "filter::\(addonId)" }
 
     private var offersAddonSettings: Bool {
-        StreamPickerListBuilder.offersAddonSettings(emptyReason: emptyReason, isLoading: isLoading)
+        StreamPickerListBuilder.offersAddonSettings(emptyReason: emptyReason)
     }
 
     private var effectiveCachedOnly: Bool {

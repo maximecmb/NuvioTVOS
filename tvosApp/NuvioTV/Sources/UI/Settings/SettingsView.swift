@@ -26989,7 +26989,7 @@ private struct TrackingAddonsSettingsGroup: View {
 }
 
 /// The Add-ons page of Settings, for a screen outside Settings: the source picker opens it
-/// when no source add-on is configured.
+/// when no add-on beyond the built-in ones is on.
 struct AddonsSettingsCover: View {
     @AppStorage(SettingsKey.theme) private var theme = SettingsAccent.white.rawValue
 

@@ -1,23 +1,15 @@
 import XCTest
 @testable import NuvioTV
 
-/// The source picker's empty panel offers the add-on settings only when no source add-on is configured.
+/// The source picker's empty panel offers the add-on settings only when no add-on beyond the built-in ones is on.
 final class StreamPickerAddonSettingsButtonTests: XCTestCase {
-    private func offers(_ reason: StreamsEmptyStateReason?, loading: Bool = false) -> Bool {
-        StreamPickerListBuilder.offersAddonSettings(emptyReason: reason, isLoading: loading)
-    }
-
-    func testOffersTheAddonSettingsWhenNoSourceAddonIsConfigured() {
-        XCTAssertTrue(offers(.noAddonsConfigured))
+    func testOffersTheAddonSettingsWhenNoAddonIsConfigured() {
+        XCTAssertTrue(StreamPickerListBuilder.offersAddonSettings(emptyReason: .noAddonsConfigured))
     }
 
     func testKeepsTheSamePanelWhenConfiguredAddonsFoundNothing() {
-        XCTAssertFalse(offers(.noCompatibleAddons))
-        XCTAssertFalse(offers(.noStreamsFound))
-        XCTAssertFalse(offers(nil))
-    }
-
-    func testDoesNotOfferThemWhileSourcesAreLoading() {
-        XCTAssertFalse(offers(.noAddonsConfigured, loading: true))
+        for reason in [StreamsEmptyStateReason.noCompatibleAddons, .noStreamsFound, nil] {
+            XCTAssertFalse(StreamPickerListBuilder.offersAddonSettings(emptyReason: reason))
+        }
     }
 }
