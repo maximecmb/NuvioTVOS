@@ -3386,7 +3386,10 @@ struct SettingsView: View {
             .onAppear(perform: alignGroupSelection)
             .onAppear(perform: returnToChangedSetting)
             .onChange(of: usesTopNavigation) { _, _ in returnAfterTabsChange(to: "settings_top_navigation") }
-            .onChange(of: usesNuvioRail) { _, _ in returnAfterTabsChange(to: "settings_nuvio_rail") }
+            .onChange(of: usesNuvioRail) { _, _ in
+                // Under the top bar it changes no tabs, so no new page would end the return.
+                if !usesTopNavigation { returnAfterTabsChange(to: "settings_nuvio_rail") }
+            }
             .onChange(of: search.openingCategory, initial: true) { _, category in
                 guard let category else { return }
                 search.openingCategory = nil

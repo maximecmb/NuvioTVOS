@@ -61,6 +61,19 @@ final class SettingsRebuiltFocusTests: XCTestCase {
         try await assertTheNewPageFocuses("Nuvio Icon Sidebar")
     }
 
+    /// Under the top bar the sidebar's style changes nothing around Settings, and its row is off: only
+    /// a sync changes it. The return waited for a new page, and the next opening jumped to the row.
+    func testASyncedSidebarStyleUnderTheTopBarLeavesSettingsWhereItIs() async throws {
+        try await open("App Language")
+        page.store?.set(true, forKey: SettingsKey.useNuvioRail)
+        try await wait(for: "the new style", line: #line) { page.usesNuvioRail }
+        for _ in 0..<50 {
+            try await Task.sleep(for: .milliseconds(20))
+            XCTAssertNil(SettingsSearchNavigator.shared.settingToReturnTo)
+        }
+        XCTAssertEqual(page.appearances, 0, "the page is still the same one")
+    }
+
     func testChangingTheAppFontKeepsTheFocusOnItsRow() async throws {
         try await open("App Font")
         try await press("App Font")
@@ -103,6 +116,7 @@ final class SettingsRebuiltFocusTests: XCTestCase {
     private func open(_ title: String, under navigation: String = SettingsKey.useTopNavigation) async throws {
         let store = try XCTUnwrap(UserDefaults(suiteName: suite))
         store.set(true, forKey: navigation)
+        page.store = store
         page.opening = SettingsSearchIndex.shared.entries.first { $0.titleText == title }
         window.rootViewController = UIHostingController(
             rootView: TabsStandIn(store: store, page: page).defaultAppStorage(store).appliesAppLocale()
@@ -172,6 +186,8 @@ final class SettingsRebuiltFocusTests: XCTestCase {
 private final class PageStandIn {
     var opening: SettingsSearchEntry?
     var appearances = 0
+    var store: UserDefaults?
+    var usesNuvioRail = false
 }
 
 /// Holds Settings as the app's tabs do, under the redraw of a new language.
@@ -202,7 +218,10 @@ private struct TabsStandIn: View {
         }
         // As `TVMainTabSettingsObserver` hands the setting to the tabs.
         .onChange(of: storedTopNavigation) { _, isOn in useTopNavigation = isOn }
-        .onChange(of: storedNuvioRail) { _, isOn in useNuvioRail = isOn }
+        .onChange(of: storedNuvioRail) { _, isOn in
+            useNuvioRail = isOn
+            page.usesNuvioRail = isOn
+        }
     }
 
     private var settings: some View {
