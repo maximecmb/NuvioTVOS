@@ -19490,7 +19490,7 @@ private struct PlaybackSettingsView: View {
                     title: L10n.string("tvos_settings_external_player_scope", fallback: "Use External Player For"),
                     subtitle: externalPlayer == ExternalPlayer.builtIn.rawValue
                         ? L10n.string("tvos_settings_gate_external_player", fallback: "Choose an External Player above to use this.")
-                        : L10n.string("tvos_settings_external_player_scope_description", fallback: "Other titles play in Nuvio's built-in player"),
+                        : L10n.string("tvos_settings_external_player_scope_description", fallback: "Everything else plays in Nuvio's built-in player"),
                     selection: $externalPlayerScope,
                     options: externalPlayerScopes,
                     accentColor: accentColor,

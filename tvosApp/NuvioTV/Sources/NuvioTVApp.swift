@@ -3734,12 +3734,7 @@ struct ContentView: View {
         }
         let provenance = collectionContext ?? self.collectionContext(id: meta.id, type: meta.type)
         let store = ProfileSettings.store(for: profileViewModel.activeProfile?.id)
-        let defaultPlayer = ExternalPlayer.resolvedDefault(
-            playerRawValue: store.string(forKey: SettingsKey.externalPlayer),
-            scopeRawValue: store.string(forKey: SettingsKey.externalPlayerScope),
-            isSeries: meta.isSeries
-        )
-        let player = customPlayer ?? defaultPlayer
+        let player = ExternalPlayer.resolved(picked: customPlayer, meta: meta, url: url, settings: store)
         let forwardSubtitles = (store.object(forKey: SettingsKey.externalPlayerForwardSubtitles) as? Bool) ?? true
         // Put the best complete (non-forced) preferred-language subtitle first: players
         // that read only the first `sub=` then get the full dialogue track, not a forced one.

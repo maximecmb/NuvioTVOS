@@ -896,7 +896,7 @@ struct DetailsScreen: View {
         _ = playbackPrewarmer.handOff(
             urlString: streamUrl,
             headers: httpHeaders,
-            retainOnlyIf: effectivePlayer(for: player, meta: meta) == .builtIn
+            retainOnlyIf: effectivePlayer(for: player, meta: meta, url: URL(string: streamUrl)) == .builtIn
         )
         resetPreResolutionCandidate()
         onPlayClick(
@@ -1627,7 +1627,7 @@ struct DetailsScreen: View {
             backend: backend,
             backgroundStreamPreFetchEnabled: backgroundStreamPreFetch,
             smartStreamSelectionEnabled: smartStreamSelection,
-            usesExternalPlayer: effectivePlayer(for: nil, meta: meta) != .builtIn,
+            usesExternalPlayer: effectivePlayer(for: nil, meta: meta, url: url) != .builtIn,
             isPlayableMovieOrEpisode: isPlayableMovieOrEpisode,
             isLiveOrSports: isLiveOrSports
         )
@@ -1650,12 +1650,8 @@ struct DetailsScreen: View {
         }
     }
 
-    private func effectivePlayer(for selectedPlayer: ExternalPlayer?, meta: NuvioMeta) -> ExternalPlayer {
-        selectedPlayer ?? ExternalPlayer.resolvedDefault(
-            playerRawValue: ProfileSettings.current.string(forKey: SettingsKey.externalPlayer),
-            scopeRawValue: ProfileSettings.current.string(forKey: SettingsKey.externalPlayerScope),
-            isSeries: meta.isSeries
-        )
+    private func effectivePlayer(for selectedPlayer: ExternalPlayer?, meta: NuvioMeta, url: URL?) -> ExternalPlayer {
+        ExternalPlayer.resolved(picked: selectedPlayer, meta: meta, url: url, settings: ProfileSettings.current)
     }
 
     private func maybeWarmSavedPlaybackTarget(
@@ -1680,7 +1676,7 @@ struct DetailsScreen: View {
             backend: backend,
             backgroundStreamPreFetchEnabled: backgroundStreamPreFetch,
             smartStreamSelectionEnabled: smartStreamSelection,
-            usesExternalPlayer: effectivePlayer(for: nil, meta: meta) != .builtIn,
+            usesExternalPlayer: effectivePlayer(for: nil, meta: meta, url: target.url) != .builtIn,
             isPlayableMovieOrEpisode: isPlayableMovieOrEpisode,
             isLiveOrSports: isLiveOrSports,
             isSavedPlaybackTarget: true
@@ -1887,7 +1883,7 @@ struct DetailsScreen: View {
                         fallbackSession.markResolved(stream: activeCandidate, playbackURL: localURL.absoluteString)
                         isResolvingDebrid = false
                         isStreamPickerPresented = false
-                        if !activeCandidate.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
+                        if !activeCandidate.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta, url: localURL) }
                         if self.startupBenchmarkToken == startupToken {
                             self.startupBenchmarkToken = nil
                         }
@@ -1959,7 +1955,7 @@ struct DetailsScreen: View {
                     }
                     isResolvingDebrid = false
                     isStreamPickerPresented = false
-                    if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
+                    if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta, url: playback.url) }
                     if self.startupBenchmarkToken == startupToken {
                         self.startupBenchmarkToken = nil
                     }
@@ -2005,7 +2001,7 @@ struct DetailsScreen: View {
             isStreamPickerPresented = false
             isPreparingPlayback = true
             isSmartPlaybackPending = false
-            if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
+            if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta, url: URL(string: url)) }
             if self.startupBenchmarkToken == startupToken {
                 self.startupBenchmarkToken = nil
             }
@@ -2048,7 +2044,7 @@ struct DetailsScreen: View {
             isStreamPickerPresented = false
             isPreparingPlayback = true
             isSmartPlaybackPending = false
-            if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
+            if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta, url: preURL) }
             if self.startupBenchmarkToken == startupToken {
                 self.startupBenchmarkToken = nil
             }
@@ -2082,7 +2078,7 @@ struct DetailsScreen: View {
             isStreamPickerPresented = false
             isPreparingPlayback = true
             isSmartPlaybackPending = false
-            if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
+            if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta, url: prepared.url) }
             if self.startupBenchmarkToken == startupToken {
                 self.startupBenchmarkToken = nil
             }
@@ -2176,7 +2172,7 @@ struct DetailsScreen: View {
                     isStreamPickerPresented = false
                     isPreparingPlayback = true
                     isSmartPlaybackPending = false
-                    if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta) }
+                    if !stream.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player, meta: meta, url: url) }
                     if self.startupBenchmarkToken == startupToken {
                         self.startupBenchmarkToken = nil
                     }
@@ -2221,15 +2217,8 @@ struct DetailsScreen: View {
         isStreamPickerPresented = true
     }
 
-    private func armExternalPlayerTimeoutIfNeeded(player: ExternalPlayer?, meta: NuvioMeta) {
-        let store = ProfileSettings.current
-        let defaultPlayer = ExternalPlayer.resolvedDefault(
-            playerRawValue: store.string(forKey: SettingsKey.externalPlayer),
-            scopeRawValue: store.string(forKey: SettingsKey.externalPlayerScope),
-            isSeries: meta.isSeries
-        )
-        let effectivePlayer = player ?? defaultPlayer
-        if effectivePlayer != .builtIn {
+    private func armExternalPlayerTimeoutIfNeeded(player: ExternalPlayer?, meta: NuvioMeta, url: URL?) {
+        if effectivePlayer(for: player, meta: meta, url: url) != .builtIn {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 isPreparingPlayback = false
             }

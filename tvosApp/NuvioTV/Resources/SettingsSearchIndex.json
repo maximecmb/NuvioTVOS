@@ -5164,10 +5164,7 @@
    "keywords": [
     "movies only",
     "series only",
-    "content type",
-    "films",
-    "tv shows",
-    "episodes"
+    "content type"
    ],
    "kind": "option",
    "leaf": "pbPlayer",

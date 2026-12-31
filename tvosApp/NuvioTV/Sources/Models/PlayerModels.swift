@@ -525,15 +525,21 @@ enum ExternalPlayer: String, CaseIterable, Identifiable {
         return player
     }
 
-    /// The player a title opens in when none was picked for its stream: the
+    /// The player a title opens in: the one picked for its stream, else the
     /// External Player setting when the title is in its scope (Use External
-    /// Player For), the built-in player otherwise.
-    static func resolvedDefault(playerRawValue: String?, scopeRawValue: String?, isSeries: Bool) -> ExternalPlayer {
-        switch ExternalPlayerScope(rawValue: scopeRawValue ?? "") ?? .all {
-        case .all: return from(playerRawValue)
-        case .movies: return isSeries ? .builtIn : from(playerRawValue)
-        case .series: return isSeries ? from(playerRawValue) : .builtIn
+    /// Player For), else the built-in player. A live channel is neither a movie
+    /// nor a series.
+    @MainActor
+    static func resolved(picked: ExternalPlayer?, meta: NuvioMeta, url: URL?, settings: UserDefaults) -> ExternalPlayer {
+        if let picked { return picked }
+        let isLive = PlayerViewModel.isLiveStream(meta: meta, url: url)
+        let isInScope: Bool
+        switch ExternalPlayerScope(rawValue: settings.string(forKey: SettingsKey.externalPlayerScope) ?? "") ?? .all {
+        case .all: isInScope = true
+        case .movies: isInScope = !meta.isSeries && !isLive
+        case .series: isInScope = meta.isSeries && !isLive
         }
+        return isInScope ? from(settings.string(forKey: SettingsKey.externalPlayer)) : .builtIn
     }
 
     /// The URL-scheme deep link that hands `streamURL` to this player, or `nil`
