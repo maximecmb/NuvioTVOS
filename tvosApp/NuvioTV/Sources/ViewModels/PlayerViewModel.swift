@@ -501,9 +501,7 @@ class PlayerViewModel: ObservableObject {
     /// Per-session, not persisted.
     @Published var audioAmplificationDb: Int = 0
     /// Active Dialogue Enhancement mode (Off / Enhance / Boost). Starts at the level the profile last picked.
-    @Published var enhanceDialogueMode: EnhanceDialogueMode = EnhanceDialogueMode(
-        rawValue: ProfileSettings.current.string(forKey: SettingsKey.enhanceDialogueMode) ?? ""
-    ) ?? .off
+    @Published var enhanceDialogueMode: EnhanceDialogueMode = .remembered
     /// Active Reduce Loud Sounds toggle state.
     @Published var isReduceLoudSoundsActive: Bool = false
     /// Whether the active playback route can apply dialogue/loudness processing.

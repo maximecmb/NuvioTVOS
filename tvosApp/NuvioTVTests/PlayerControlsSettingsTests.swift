@@ -243,6 +243,15 @@ final class EnhanceDialogueMemoryTests: XCTestCase {
         XCTAssertEqual(other.enhanceDialogueMode, .off)
     }
 
+    /// A new controller that loaded at Off would rebuild every session once the level reached it.
+    @MainActor
+    func testFirstLoadAlreadyCarriesTheRememberedLevel() throws {
+        ProfileSettings.current.set("boost", forKey: key)
+        let controller = try XCTUnwrap(AetherPlaybackController())
+        defer { controller.destroyPlayer() }
+        XCTAssertEqual(controller.currentAudioShaping().dialogueGainDB, 6)
+    }
+
     @MainActor
     func testUnknownStoredLevelStartsAtOff() {
         ProfileSettings.current.set("enhance", forKey: key)
