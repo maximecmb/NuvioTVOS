@@ -41,18 +41,42 @@ final class SearchResultOrderTests: XCTestCase {
         XCTAssertEqual(order.arrange(films + shows, for: "shannara", shown: [films[2]]), ranked)
     }
 
+    func testEqualMatchesKeepTheOrderOfTheSources() {
+        for (query, listed, expected) in [
+            ("godfather", ["Tokyo Godfathers", "The Godfather Part II", "The Godfather", "My Godfather", "Godfather"],
+             ["The Godfather", "Godfather", "The Godfather Part II", "My Godfather", "Tokyo Godfathers"]),
+            ("the office", ["Office", "The Office"], ["The Office", "Office"]),
+            ("AMELIE", ["Little Amélie", "Amélie et Paul", "Amélie"], ["Amélie", "Amélie et Paul", "Little Amélie"]),
+            ("ten", ["The Ten Commandments", "Ben 10", "Tenet"], ["The Ten Commandments", "Tenet", "Ben 10"]),
+            ("oceans 11", ["Oceans of 11", "Ocean's 11"], ["Ocean's 11", "Oceans of 11"]),
+            ("?!", ["Shankara", "Bholaa Shankar"], ["Shankara", "Bholaa Shankar"]),
+        ] {
+            var order = SearchResultOrder()
+            XCTAssertEqual(order.arrange(titles("movie", listed), for: query, shown: []).map(\.name), expected, query)
+        }
+    }
+
+    /// TMDB translates names after the search, and the search keeps the translated titles for later.
+    func testATranslatedNameKeepsItsPlace() {
+        var order = SearchResultOrder()
+        let translated = NuvioMeta(id: shows[1].id, name: "Les Chroniques", type: "series", year: nil)
+        XCTAssertEqual(order.arrange(films + shows, for: "shannara", shown: []).first, shows[1])
+        _ = order.arrange(films, for: "bholaa", shown: [])
+        XCTAssertEqual(order.arrange(films + [shows[0], translated], for: "shannara", shown: []).first, translated)
+    }
+
     private func waitUntil(_ condition: () -> Bool, line: UInt = #line) async throws {
         for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), "timed out", line: line)
     }
 }
 
-private func titles(_ type: String, _ names: [String]) -> [NuvioMeta] {
+func titles(_ type: String, _ names: [String]) -> [NuvioMeta] {
     names.map { NuvioMeta(id: "\(type):\($0)", name: $0, type: type, year: nil) }
 }
 
 @MainActor
-private protocol OrderedSearchModel: AnyObject {
+protocol OrderedSearchModel: AnyObject {
     var searchText: String { get set }
     var results: [NuvioMeta] { get }
     var listedResults: [NuvioMeta] { get }
@@ -64,7 +88,7 @@ extension SearchViewModel: OrderedSearchModel {}
 extension NetflixSearchViewModel: OrderedSearchModel {}
 
 /// Answers when told to, and leaves the search open.
-private final class StepwiseSearchRepository: MockCatalogRepository {
+final class StepwiseSearchRepository: MockCatalogRepository {
     var search: AsyncThrowingStream<CatalogSearchProgress, Error>.Continuation?
 
     override func searchProgressively(query: String) -> AsyncThrowingStream<CatalogSearchProgress, Error> {
