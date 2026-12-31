@@ -120,6 +120,8 @@ final class SettingsSearchIndexTests: XCTestCase {
             .appendingPathComponent("NuvioTV/Sources/UI/Details/DetailsScreen.swift"), encoding: .utf8)
         XCTAssertTrue(details.contains("@AppStorage(SettingsKey.promoteLastPlayedSource) private var promoteLastPlayedSource = true"),
                       "the Sources list reads another default than the one Settings shows")
+        XCTAssertTrue(details.contains("excludedRowFocusID: pinnedLastPlayedRowFocusID"),
+                      "the Sources list leaves out a row that no card shows: with the switch off, the last-played source is gone")
         XCTAssertTrue(SettingsKey.all.contains(SettingsKey.promoteLastPlayedSource))
     }
 

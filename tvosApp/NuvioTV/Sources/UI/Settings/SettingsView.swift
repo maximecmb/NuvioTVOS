@@ -20376,7 +20376,7 @@ private struct PlaybackSettingsView: View {
                     title: L10n.string("tvos_settings_promote_last_played_source", fallback: "Move Last Played Source to Top"),
                     subtitle: L10n.string(
                         "tvos_settings_promote_last_played_source_subtitle",
-                        fallback: "List the last-played source first when picking manually for this movie or episode. Off keeps it where your sort puts it, still marked Last played. On by default."
+                        fallback: "Starts the source list with the source you played last. When off, that source stays where your sort and add-on order put it, still marked Last played. On by default."
                     ),
                     isOn: $promoteLastPlayedSource,
                     accentColor: accentColor

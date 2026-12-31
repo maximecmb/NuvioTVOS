@@ -4815,6 +4815,13 @@ enum StreamPickerListBuilder {
         return (rows, totalCount)
     }
 
+    /// The last-played row Recommended shows on a card above its picks instead of in the list,
+    /// nil while Move Last Played Source to Top is off. The card and the list both ask here, so
+    /// the row is always in exactly one of them.
+    static func pinnedRowFocusID(_ lastPlayed: String?, sortOption: StreamSortOption, enabled: Bool) -> String? {
+        enabled && sortOption == .recommended ? lastPlayed : nil
+    }
+
     /// Distinct focus identities for rows with the same source identity. Use
     /// source ID and add-on name only so progressive metadata cannot change a
     /// row's focus identity; occurrence separates duplicates from one add-on.
@@ -15475,19 +15482,18 @@ private struct TvStreamPickerOverlay: View {
     /// for other copies of the same source from different add-ons.
     private var activeSourceRowsWithFocusIDs: [TvStreamPickerRow] {
         let rows = activePickerRowsWithFocusIDs
-        guard pinsLastPlayedSource,
-              let lastPlayedSourceRowFocusID else { return rows }
-        return rows.filter { $0.focusID != lastPlayedSourceRowFocusID }
+        guard let pinnedLastPlayedRowFocusID else { return rows }
+        return rows.filter { $0.focusID != pinnedLastPlayedRowFocusID }
     }
 
     private var activeSourceRows: [NuvioStream] {
         activeSourceRowsWithFocusIDs.map(\.stream)
     }
 
-    /// Recommended mode puts the last-played source on a card above its picks, unless
-    /// Move Last Played Source to Top is off: it then stays among the ordinary rows.
-    private var pinsLastPlayedSource: Bool {
-        promoteLastPlayedSource && pickerSortOption == .recommended
+    private var pinnedLastPlayedRowFocusID: String? {
+        StreamPickerListBuilder.pinnedRowFocusID(
+            lastPlayedSourceRowFocusID, sortOption: pickerSortOption, enabled: promoteLastPlayedSource
+        )
     }
 
     /// The first Usenet streams the list shows (the selected add-on's, or all), checked on
@@ -15656,8 +15662,9 @@ private struct TvStreamPickerOverlay: View {
             let rows = zip(candidatePromotedStreams, candidatePromotedRowFocusIDs).map {
                 TvStreamPickerRow(stream: $0, focusID: $1)
             }
-            guard pinsLastPlayedSource,
-                  let candidateLastPlayedFocusID = candidateLastPlayed.rowFocusID else { return rows }
+            guard let candidateLastPlayedFocusID = StreamPickerListBuilder.pinnedRowFocusID(
+                candidateLastPlayed.rowFocusID, sortOption: pickerSortOption, enabled: promoteLastPlayedSource
+            ) else { return rows }
             return rows.filter { $0.focusID != candidateLastPlayedFocusID }
         }()
         let candidateSourceRowIDs = candidateSourceRowsWithIDs.map(\.focusID)
@@ -16233,7 +16240,7 @@ private struct TvStreamPickerOverlay: View {
         let page = StreamPickerListBuilder.sourceRowsPage(
             streams: activePickerStreams,
             rowFocusIDs: activePickerRowFocusIDs,
-            excludedRowFocusID: pinsLastPlayedSource ? lastPlayedSourceRowFocusID : nil,
+            excludedRowFocusID: pinnedLastPlayedRowFocusID,
             limit: visibleStreamLimit,
             makeRow: TvStreamPickerRow.init
         )
@@ -16254,7 +16261,7 @@ private struct TvStreamPickerOverlay: View {
             }.prefix(Self.speedCheckCandidateCount))
             : []
         let recommendedStream = StreamSpeedRanking.overallPick(ranked: speedCandidates, verdicts: speedVerdicts)
-        let lastPlayedID = pinsLastPlayedSource ? lastPlayedSourceMatch?.sourceID : nil
+        let lastPlayedID = pinnedLastPlayedRowFocusID == nil ? nil : lastPlayedSourceMatch?.sourceID
         let recommendationPicks = picks.filter { pick in
             guard pick.stream.id != recommendedStream?.id else { return false }
             return pick.stream.id != lastPlayedID
@@ -16330,10 +16337,9 @@ private struct TvStreamPickerOverlay: View {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: style.metrics.cardSpacing) {
-                            if pinsLastPlayedSource,
+                            if let lastPlayedRowFocusID = pinnedLastPlayedRowFocusID,
                                let lastPlayedStream = lastPlayedSourceStream,
-                               let lastPlayedAt = lastPlayedSourceMatch?.updatedAt,
-                               let lastPlayedRowFocusID = lastPlayedSourceRowFocusID {
+                               let lastPlayedAt = lastPlayedSourceMatch?.updatedAt {
                                 withUsenetAvailability(of: lastPlayedStream, rowFocusID: lastPlayedRowFocusID) { availability in
                                     TvStreamCard(
                                         stream: lastPlayedStream,
@@ -16662,14 +16668,14 @@ private struct TvStreamPickerOverlay: View {
 
     private func firstRenderedStreamFocusID() -> String? {
         if pickerSortOption == .recommended {
-            if promoteLastPlayedSource, lastPlayedSourceStream != nil, let lastPlayedSourceRowFocusID {
-                return lastPlayedSourceRowFocusID
+            if lastPlayedSourceStream != nil, let pinnedLastPlayedRowFocusID {
+                return pinnedLastPlayedRowFocusID
             }
             let recommendedStream = recommendationStreams.first {
                 !$0.isNotPlayable && $0.unavailabilityReason == nil
                     && StreamPickerListBuilder.resolution(for: $0) > 0
             }
-            let lastPlayedID = promoteLastPlayedSource ? lastPlayedSourceMatch?.sourceID : nil
+            let lastPlayedID = pinnedLastPlayedRowFocusID == nil ? nil : lastPlayedSourceMatch?.sourceID
             if let recommendedStream, recommendedStream.id != lastPlayedID {
                 return "recommended::overall"
             }

@@ -197,6 +197,38 @@ final class RecommendedStreamSortTests: XCTestCase {
         XCTAssertEqual(playedRow.map { streams[$0] }, played, "the Last played badge stays on the source played last")
     }
 
+    /// Nuvio Recommended takes the last-played source out of the list because a card above shows
+    /// it. With the promotion off there is no such card: the list must keep the source.
+    func testRecommendedListKeepsTheLastPlayedSourceWhenPromotionIsOff() {
+        let sorted = ["first", "played", "last"].map {
+            NuvioStream(url: "https://example.test/\($0)", name: "1080p", description: nil, addonName: "A")
+        }
+        let rowFocusIDs = StreamPickerListBuilder.rowFocusIDs(for: sorted)
+        let playedFocusID = rowFocusIDs[1]
+        func shown(sort: StreamSortOption, enabled: Bool) -> (card: String?, list: [String]) {
+            let card = StreamPickerListBuilder.pinnedRowFocusID(playedFocusID, sortOption: sort, enabled: enabled)
+            let page = StreamPickerListBuilder.sourceRowsPage(
+                streams: StreamPickerListBuilder.promotingPlayableSource(at: 1, in: sorted, enabled: enabled),
+                rowFocusIDs: StreamPickerListBuilder.promotingRowFocusIDs(at: 1, in: rowFocusIDs, enabled: enabled),
+                excludedRowFocusID: card, limit: 20, makeRow: { _, focusID in focusID }
+            )
+            XCTAssertEqual(page.totalCount, page.rows.count)
+            return (card, page.rows)
+        }
+
+        let off = shown(sort: .recommended, enabled: false)
+        XCTAssertNil(off.card)
+        XCTAssertEqual(off.list, rowFocusIDs, "the last-played source is in the list, at its sorted position")
+
+        let on = shown(sort: .recommended, enabled: true)
+        XCTAssertEqual(on.card, playedFocusID)
+        XCTAssertEqual(on.list, [rowFocusIDs[0], rowFocusIDs[2]])
+
+        let bySize = shown(sort: .size, enabled: true)
+        XCTAssertNil(bySize.card)
+        XCTAssertEqual(bySize.list, [playedFocusID, rowFocusIDs[0], rowFocusIDs[2]])
+    }
+
     @MainActor
     func testPickerMatchesHistoryAcrossDuplicateSourceIDsWithoutCollapsingRows() {
         let first = NuvioStream(url: "https://example.test/played", name: "2160p", description: nil, addonName: "B")
