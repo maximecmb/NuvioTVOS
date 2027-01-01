@@ -53,12 +53,16 @@ final class SettingsRebuiltFocusTests: XCTestCase {
     }
 
     func testSwitchingTheNuvioIconSidebarKeepsTheFocusOnItsRow() async throws {
+        SettingsSearchNavigator.shared.listWillTakeFocus = true
         try await open("Nuvio Icon Sidebar", under: SettingsKey.useNuvioRail)
+        try await wait(for: "the list to take the focus", line: #line) { !SettingsSearchNavigator.shared.listWillTakeFocus }
         // To tvOS's sidebar, which opens over the new page.
         try await press("Nuvio Icon Sidebar")
         try await assertTheNewPageFocuses("Nuvio Icon Sidebar")
+        XCTAssertTrue(page.listWillTakeFocus)
         try await press("Nuvio Icon Sidebar")
         try await assertTheNewPageFocuses("Nuvio Icon Sidebar")
+        XCTAssertFalse(page.listWillTakeFocus)
     }
 
     func testChangingTheAppFontKeepsTheFocusOnItsRow() async throws {
@@ -76,6 +80,42 @@ final class SettingsRebuiltFocusTests: XCTestCase {
         navigator.returnAfterRebuild(to: "settings_nuvio_rail")
         XCTAssertFalse(navigator.isReturning(first), "a row still asking for the focus would end the new return")
         XCTAssertTrue(navigator.isReturning(navigator.returnCount))
+    }
+
+    /// As tvOS's sidebar closes, the category list takes the focus just after the row got it. When the app
+    /// is slow, checks can find the row focused before that.
+    func testUnderTheSidebarTheRowTakesTheFocusBackFromTheList() async throws {
+        let requests = try await requestsOfARow(whoseChecksFind: [true, true, false, true])
+        XCTAssertEqual(requests, 2, "the list took the focus, and the row did not ask for it again")
+    }
+
+    func testUnderTheSidebarTheRowDoesNotWaitLongForTheList() async throws {
+        let requests = try await requestsOfARow(whoseChecksFind: [true, true, true])
+        XCTAssertEqual(requests, 1)
+    }
+
+    /// Counts how often a row asks for the focus under tvOS's sidebar. A check that finds it gone is the
+    /// list's doing.
+    private func requestsOfARow(whoseChecksFind answers: [Bool], line: UInt = #line) async throws -> Int {
+        let navigator = SettingsSearchNavigator.shared
+        let entry = try XCTUnwrap(SettingsSearchIndex.shared.entries.first { $0.titleText == "Nuvio Icon Sidebar" })
+        var checks = 0
+        var requests = 0
+        navigator.returnAfterRebuild(to: "settings_nuvio_rail")
+        navigator.listWillTakeFocus = true
+        navigator.go(to: entry, returnsToResults: false)
+        let row = Color.clear
+            .settingsSearchAnchor(title: try XCTUnwrap(entry.anchorTitle), takeFocus: { requests += 1 }, hasFocus: {
+                let hasFocus = checks >= answers.count || answers[checks]
+                checks += 1
+                if !hasFocus { navigator.listWillTakeFocus = false }
+                return hasFocus
+            })
+            .environment(\.settingsSearchGroup, entry.anchorGroup)
+        window.rootViewController = UIHostingController(rootView: row)
+        try await wait(for: "the end of the return", line: line) { navigator.settingToReturnTo == nil }
+        XCTAssertEqual(checks, answers.count, "the return ended too early or too late", line: line)
+        return requests
     }
 
     func testWithDesktopSettingsLayoutThePageOpensAgain() async throws {
@@ -172,6 +212,8 @@ final class SettingsRebuiltFocusTests: XCTestCase {
 private final class PageStandIn {
     var opening: SettingsSearchEntry?
     var appearances = 0
+    /// As the page appeared.
+    var listWillTakeFocus = false
 }
 
 /// Holds Settings as the app's tabs do, under the redraw of a new language.
@@ -210,6 +252,8 @@ private struct TabsStandIn: View {
             .tabItem { Text("Settings") }
             .onAppear {
                 page.appearances += 1
+                // Settings appears just after.
+                DispatchQueue.main.async { page.listWillTakeFocus = SettingsSearchNavigator.shared.listWillTakeFocus }
                 search.opening = page.opening
                 page.opening = nil
             }
