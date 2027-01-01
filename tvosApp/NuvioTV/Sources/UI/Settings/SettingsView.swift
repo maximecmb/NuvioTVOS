@@ -3307,6 +3307,7 @@ struct SettingsView: View {
                         .focusSection()
                         .defaultFocusIfAvailable($focusedCategory, selectedCategory)
                         .onChange(of: focusedCategory) { _, newValue in
+                            if newValue != nil { searchNavigator.listWillTakeFocus = false }
                             if !useDesktopSettingsLayout && newValue == nil {
                                 detailVisited = true
                             }
@@ -3672,6 +3673,7 @@ struct SettingsView: View {
     /// The page was built again for a setting just changed: back to its row.
     private func returnToChangedSetting() {
         guard let entry = searchNavigator.settingToReturnTo else { return }
+        searchNavigator.listWillTakeFocus = !usesTopNavigation && !usesNuvioRail
         openSettingEntry(entry, returnsToResults: searchNavigator.returnsToResults)
     }
 
