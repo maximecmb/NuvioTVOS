@@ -2781,6 +2781,11 @@ final class SearchPeopleTests: XCTestCase {
             return walk(window)
         }
 
+        // The page's first drawing can take longer than any fixed wait on a slow machine.
+        func waitUntil(_ condition: () -> Bool) async throws {
+            for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        }
+
         // Classic SearchView: outer ScrollView contains both the slim People row and LazyVGrid.
         let classicWindow = UIWindow(windowScene: scene)
         classicWindow.frame = CGRect(x: 0, y: 0, width: 1920, height: 1080)
@@ -2797,7 +2802,7 @@ final class SearchPeopleTests: XCTestCase {
                 .environment(\.cardAppearance, CardAppearance())
         ))
         classicWindow.makeKeyAndVisible()
-        try await Task.sleep(for: .milliseconds(350))
+        try await waitUntil { classicVM.results.count == 21 && scrollFrames(in: classicWindow).count == 2 }
         classicWindow.layoutIfNeeded()
         XCTAssertEqual(classicVM.results.count, 21)
         XCTAssertEqual(classicVM.strongPeopleResults.count, 5)
@@ -2822,7 +2827,7 @@ final class SearchPeopleTests: XCTestCase {
                 .environment(\.cardAppearance, CardAppearance())
         ))
         netflixWindow.makeKeyAndVisible()
-        try await Task.sleep(for: .milliseconds(350))
+        try await waitUntil { netflixVM.results.count == 21 && scrollFrames(in: netflixWindow).count == 3 }
         netflixWindow.layoutIfNeeded()
         XCTAssertEqual(netflixVM.results.count, 21)
         XCTAssertEqual(netflixVM.strongPeopleResults.count, 5)
