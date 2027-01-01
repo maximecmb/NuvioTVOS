@@ -5797,6 +5797,8 @@ struct TitleActionsMenuContent: View {
 
             animeFindButtons
 
+            episodeNoticesButton
+
             if let onPlayManually {
                 Button {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
@@ -5840,6 +5842,8 @@ struct TitleActionsMenuContent: View {
 
             animeFindButtons
 
+            episodeNoticesButton
+
             Button {
                 scheduleWatchedToggle(desiredIsWatched: !isItemWatched)
             } label: {
@@ -5865,7 +5869,7 @@ struct TitleActionsMenuContent: View {
             if inLibrary {
                 Button(role: .destructive) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                        toggleLibrary(currentlyInLibrary: true)
+                        TitleActions.setInLibrary(false, meta)
                     }
                 } label: {
                     Label(L10n.string("action_remove", fallback: "Remove"), systemImage: "trash")
@@ -5873,11 +5877,29 @@ struct TitleActionsMenuContent: View {
             } else {
                 Button {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-                        toggleLibrary(currentlyInLibrary: false)
+                        TitleActions.setInLibrary(true, meta)
                     }
                 } label: {
                     Label(L10n.string("action_add_to_library", fallback: "Add to library"), systemImage: "plus")
                 }
+            }
+        }
+    }
+
+    /// Whether the phones that ask for new episodes hear of this series.
+    @ViewBuilder
+    private var episodeNoticesButton: some View {
+        if meta.isSeries, EpisodeNoticeChoices.isOffered {
+            let isOn = EpisodeNoticeChoices.isOn(for: meta)
+            Button {
+                Task { await EpisodeNoticeChoices.set(!isOn, for: meta) }
+            } label: {
+                Label(
+                    isOn
+                        ? L10n.string("action_episode_notices_off", fallback: "Stop episode alerts")
+                        : L10n.string("action_episode_notices_on", fallback: "Get episode alerts"),
+                    systemImage: isOn ? "bell.slash" : "bell"
+                )
             }
         }
     }
@@ -5931,7 +5953,23 @@ struct TitleActionsMenuContent: View {
         }
     }
 
-    private func toggleLibrary(currentlyInLibrary: Bool) {
+    private func scheduleWatchedToggle(desiredIsWatched: Bool) {
+        let capturedContext = libraryWatchedContext?.recaptureForCurrentAction()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
+            guard libraryWatchedContext != nil else {
+                TitleActions.setWatched(desiredIsWatched, meta)
+                return
+            }
+            guard let capturedContext else { return }
+            Task { await TitleActions.setWatched(desiredIsWatched, meta, in: capturedContext) }
+        }
+    }
+}
+
+/// What the menu of a title does, from here and from the remote on the phone.
+@MainActor
+enum TitleActions {
+    static func setInLibrary(_ isWanted: Bool, _ meta: NuvioMeta) {
         guard TraktSettingsStore.librarySourceMode != .local else {
             let isInLibrary = LibraryStore.toggle(meta: meta)
             TrackingAddonService.sendLibraryMembership(isInLibrary, meta: meta)
@@ -5942,49 +5980,37 @@ struct TitleActionsMenuContent: View {
         guard SelectedLibraryService.isSelectedAndAuthenticated,
               let context = SelectedLibraryMutationContext() else { return }
 
-        let desiredMembership = !currentlyInLibrary
-        let meta = meta
-        TrackingAddonLibraryChanges.perform(desiredMembership, meta: meta, owner: .init(context: context)) {
-            await SelectedLibraryService.setWatchlist(meta, isInWatchlist: desiredMembership, context: context)
+        TrackingAddonLibraryChanges.perform(isWanted, meta: meta, owner: .init(context: context)) {
+            await SelectedLibraryService.setWatchlist(meta, isInWatchlist: isWanted, context: context)
         }
     }
 
     /// Tracking add-ons hear of a watched change only once it is applied
     /// (below), never for one that ends up not happening.
-    private func scheduleWatchedToggle(desiredIsWatched: Bool) {
-        let capturedContext = libraryWatchedContext?.recaptureForCurrentAction()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) {
-            guard libraryWatchedContext != nil else {
-                setGlobalWatched(to: desiredIsWatched)
-                return
-            }
-            guard let capturedContext else { return }
-            Task { @MainActor in
-                var resolvedMeta = meta
-                if meta.isSeries, meta.videos?.isEmpty != false {
-                    guard let fullSeriesMeta = await CatalogWatchedMetadataCache.shared.fullSeriesMetadata(
-                        metaId: meta.id,
-                        type: meta.type,
-                        preview: meta
-                    ) else { return }
-                    resolvedMeta = fullSeriesMeta
-                }
-                guard !Task.isCancelled, capturedContext.isCurrent else { return }
-                guard !meta.isSeries || resolvedMeta.videos?.isEmpty == false else { return }
-                if capturedContext.setWatchedUsingCapturedAction(resolvedMeta, isWatched: desiredIsWatched) {
-                    TrackingAddonService.sendWatched(desiredIsWatched, meta: meta)
-                }
-            }
+    static func setWatched(_ isWanted: Bool, _ meta: NuvioMeta, in context: LibraryWatchedContext) async {
+        var resolvedMeta = meta
+        if meta.isSeries, meta.videos?.isEmpty != false {
+            guard let fullSeriesMeta = await CatalogWatchedMetadataCache.shared.fullSeriesMetadata(
+                metaId: meta.id,
+                type: meta.type,
+                preview: meta
+            ) else { return }
+            resolvedMeta = fullSeriesMeta
+        }
+        guard !Task.isCancelled, context.isCurrent else { return }
+        guard !meta.isSeries || resolvedMeta.videos?.isEmpty == false else { return }
+        if context.setWatchedUsingCapturedAction(resolvedMeta, isWatched: isWanted) {
+            TrackingAddonService.sendWatched(isWanted, meta: meta)
         }
     }
 
-    private func setGlobalWatched(to desiredIsWatched: Bool) {
+    static func setWatched(_ isWanted: Bool, _ meta: NuvioMeta) {
         let isSeries = ["series", "tv", "show", "tvshow"].contains(meta.type.lowercased())
         guard isSeries else {
             let currentlyWatched = WatchedStore.contains(meta: meta)
             guard WatchedMenuIntentPolicy.needsMutation(
                 currentlyWatched: currentlyWatched,
-                desiredIsWatched: desiredIsWatched
+                desiredIsWatched: isWanted
             ) else { return }
             TrackingAddonService.sendWatched(WatchedStore.toggle(meta: meta), meta: meta)
             return
@@ -6000,7 +6026,7 @@ struct TitleActionsMenuContent: View {
             let currentlyWatched = WatchedStore.isWatchedForDisplay(meta: fullMeta)
             guard WatchedMenuIntentPolicy.needsMutation(
                 currentlyWatched: currentlyWatched,
-                desiredIsWatched: desiredIsWatched
+                desiredIsWatched: isWanted
             ) else { return }
             let isWatched = WatchedStore.toggle(meta: fullMeta)
             TrackingAddonService.sendWatched(isWatched, meta: meta)

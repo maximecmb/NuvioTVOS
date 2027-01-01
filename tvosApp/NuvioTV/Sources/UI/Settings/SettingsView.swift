@@ -1155,6 +1155,9 @@ enum SettingsKey {
     static let autoSkipIntro = "nuvio.tv.settings.playback.autoSkipIntro"
     static let openingBySound = "nuvio.tv.settings.playback.openingBySound"
     static let openingAhead = "nuvio.tv.settings.playback.openingAhead"
+    static let creditsByPicture = "nuvio.tv.settings.playback.creditsByPicture"
+    static let creditsAhead = "nuvio.tv.settings.playback.creditsAhead"
+    static let offerMarking = "nuvio.tv.settings.playback.offerMarking"
     static let shareOpenings = "nuvio.tv.settings.playback.shareOpenings"
     /// Whether this Apple TV has asked about it. Not one of `all`: each one is asked on its own.
     static let askedToShareOpenings = "nuvio.tv.settings.playback.askedToShareOpenings"
@@ -1449,7 +1452,7 @@ enum SettingsKey {
         streamListTextScale, streamListCardSize, streamListWidth, streamListNameLines, streamListDescriptionLines, streamListEpisodeHeader, streamListExpandFocused, streamListHideFileSize,
         streamListHideAddonName, streamListHideTitle, streamListHideDescription, streamListSymbolIcons, streamListFilterCounts,
         streamListTitleSize, streamListTitleWeight, streamListDetailSize, streamListBadgeSize, streamListBadgeSpacing, streamListLogoSize, streamListSpacing, streamListHeight,
-        autoPlayNext, autoPlayNextCountdown, stillWatchingPromptEnabled, autoSkipIntro, openingBySound, openingAhead, shareOpenings, autoSkipRecap, autoSkipOutro, autoSkipMovieCredits, streamAutoPlayPreferBingeGroup, streamAutoPlayReuseBingeGroup, postPlayRecommendationsEnabled, trailersEnabled, backgroundTrailersEnabled, trailerPreviewSound, trailerSound, trailerDelay, trailerSource, trailerLanguage,
+        autoPlayNext, autoPlayNextCountdown, stillWatchingPromptEnabled, autoSkipIntro, openingBySound, openingAhead, creditsByPicture, creditsAhead, offerMarking, shareOpenings, autoSkipRecap, autoSkipOutro, autoSkipMovieCredits, streamAutoPlayPreferBingeGroup, streamAutoPlayReuseBingeGroup, postPlayRecommendationsEnabled, trailersEnabled, backgroundTrailersEnabled, trailerPreviewSound, trailerSound, trailerDelay, trailerSource, trailerLanguage,
         focusedPosterBackdropEnabled, focusedPosterBackdropDelay, audioLanguage, secondaryAudioLanguage, prioritizeSecondaryAudioLanguage,
         subtitleLanguages, subtitleLanguage, subtitleLanguageSecondary, subtitleLanguageTertiary,
         forcedSubtitles, preferExternalSubtitles, preferredSubtitleFormat, subtitleSize, frameRateMatching, networkCache, fastVODStart, hybridDiskCacheEnabled, hybridDiskCacheLimitGB, playbackTrackSelections, showAudioLanguages,
@@ -3188,6 +3191,8 @@ struct SettingsView: View {
     let onSwitchProfile: (() -> Void)?
     /// Opens the Watch Party screen. Nil when it cannot be opened.
     let onOpenWatchParty: (() -> Void)?
+    /// Only the rows of this page, which the phone draws.
+    var phonePlace: String?
 
     init(
         selectedCategory: Binding<SettingsCategory>,
@@ -3298,6 +3303,32 @@ struct SettingsView: View {
     }
 
     var body: some View {
+        if let phonePlace { phonePage(phonePlace) } else { screen }
+    }
+
+    @ViewBuilder
+    private func phonePage(_ place: String) -> some View {
+        VStack {
+            if let sheet = PhoneSettings.Sheet(place: place) {
+                Group {
+                    switch sheet {
+                    case .tmdb: TmdbOptionsSheet(accentColor: accentColor)
+                    case .mdbList: MdbListOptionsSheet(accentColor: accentColor)
+                    case .anime: AnimeIntegrationsSheet(accentColor: accentColor)
+                    }
+                }
+                .environment(\.settingsSheetAsPage, true)
+            } else if let leaf = PhoneSettings.leaf(of: place) {
+                if !leaf.children.isEmpty { leafRows(leaf.children, lockToFirst: false) }
+                leafContent(leaf)
+            } else if let category = SettingsCategory(rawValue: place) {
+                leafRows(SettingsLeaf.classicPages(for: category, essentialMode: essentialModeEnabled), lockToFirst: false)
+                categoryContent(category)
+            }
+        }
+    }
+
+    private var screen: some View {
         ZStack {
             HStack(spacing: 0) {
                 // The search takes the whole screen while it is open: tvOS lays
@@ -3985,84 +4016,7 @@ struct SettingsView: View {
                             leafRows(leaf.children, lockToFirst: false)
                                 .modifier(SettingsSectionCard())
                         }
-                        // These pages are the managers themselves, as on desktop.
-                        if leaf == .coll {
-                            CollectionsSettingsSection(accentColor: accentColor, asPage: true)
-                        } else if leaf == .addons {
-                            AddonsSettingsSection(accentColor: accentColor, onSyncedAddonsChange: { _ in }, asPage: true)
-                        } else if leaf == .plugins {
-                            PluginsSettingsSection(accentColor: accentColor, asPage: true)
-                        } else if leaf == .aiostreams {
-                            AIOStreamsHostSheet(accentColor: accentColor)
-                                .environment(\.settingsSheetAsPage, true)
-                        } else if leaf == .surprise {
-                            SurpriseMeOptionsSheet(accentColor: accentColor)
-                                .environment(\.settingsSheetAsPage, true)
-                        } else if leaf == .homeCatalogs {
-                            // The page's scroll view follows a moved row, as the sheet's did.
-                            ScrollViewReader { pageProxy in
-                                HomeCatalogOrderSection(accentColor: accentColor, scrollProxy: pageProxy)
-                            }
-                        } else if leaf == .detailSections {
-                            DetailsSectionsOrderSection(accentColor: accentColor)
-                        } else if leaf == .trackingAddons {
-                            TrackingAddonsManageSheet(accentColor: accentColor)
-                                .environment(\.settingsSheetAsPage, true)
-                        } else if leaf == .aiSubtitles {
-                            AISubtitleOptionsSheet(accentColor: accentColor)
-                                .environment(\.settingsSheetAsPage, true)
-                        } else if leaf == .pluginsWeb {
-                            PluginWebSetupSheet(accentColor: accentColor)
-                                .environment(\.settingsSheetAsPage, true)
-                        }
-                        #if os(tvOS)
-                        if leaf == .diagHistory {
-                            PlaybackDiagnosticHistoryView(accentColor: accentColor)
-                                .environment(\.settingsSheetAsPage, true)
-                        }
-                        #endif
-                        ForEach(Array(leaf.sections(essentialMode: essentialModeEnabled).enumerated()), id: \.offset) { _, section in
-                            let sectionID = "\(leaf.rawValue)|\(section ?? "")"
-                            let isEmpty = emptySections.contains(sectionID) && leaf.children(in: section).isEmpty
-                            VStack(alignment: .leading, spacing: 14) {
-                                if let section, !isEmpty {
-                                    Text(L10n.string(SettingsLeaf.sectionKey(section), fallback: section))
-                                        .font(.appFont(size: 20, weight: .bold))
-                                        .textCase(.uppercase)
-                                        .kerning(1.2)
-                                        .foregroundColor(.white.opacity(0.56))
-                                        .padding(.leading, 6)
-                                }
-                                if section == nil {
-                                    ForEach(leaf.sources) { category in
-                                        categoryContent(category)
-                                    }
-                                } else {
-                                    let sectionChildren = leaf.children(in: section)
-                                    VStack(alignment: .leading, spacing: 0) {
-                                        if !sectionChildren.isEmpty, !leaf.listsChildrenLast {
-                                            leafRows(sectionChildren, lockToFirst: false)
-                                        }
-                                        ForEach(leaf.sources) { category in
-                                            categoryContent(category)
-                                        }
-                                        if !sectionChildren.isEmpty, leaf.listsChildrenLast {
-                                            leafRows(sectionChildren, lockToFirst: false)
-                                        }
-                                    }
-                                    .modifier(SettingsSectionCard(isHidden: isEmpty))
-                                    .transformPreference(SettingsSectionHasRowsKey.self) { $0 = $0 ?? false }
-                                    .onPreferenceChange(SettingsSectionHasRowsKey.self) { hasRows in
-                                        if hasRows == false {
-                                            emptySections.insert(sectionID)
-                                        } else {
-                                            emptySections.remove(sectionID)
-                                        }
-                                    }
-                                }
-                            }
-                            .environment(\.settingsPlace, SettingsPlace(leaf, section))
-                        }
+                        leafContent(leaf)
                     }
                     // A search's jump waits for the rows from here on.
                     .onAppear { pageShownForSearch(leaf) }
@@ -4137,6 +4091,90 @@ struct SettingsView: View {
         }
     }
 
+    /// The options of an open page.
+    @ViewBuilder
+    private func leafContent(_ leaf: SettingsLeaf) -> some View {
+        // These pages are the managers themselves, as on desktop.
+        if leaf == .coll {
+            CollectionsSettingsSection(accentColor: accentColor, asPage: true)
+        } else if leaf == .addons {
+            AddonsSettingsSection(accentColor: accentColor, onSyncedAddonsChange: { _ in }, asPage: true)
+        } else if leaf == .plugins {
+            PluginsSettingsSection(accentColor: accentColor, asPage: true)
+        } else if leaf == .aiostreams {
+            AIOStreamsHostSheet(accentColor: accentColor)
+                .environment(\.settingsSheetAsPage, true)
+        } else if leaf == .surprise {
+            SurpriseMeOptionsSheet(accentColor: accentColor)
+                .environment(\.settingsSheetAsPage, true)
+        } else if leaf == .homeCatalogs {
+            // The page's scroll view follows a moved row, as the sheet's did.
+            ScrollViewReader { pageProxy in
+                HomeCatalogOrderSection(accentColor: accentColor, scrollProxy: pageProxy)
+            }
+        } else if leaf == .detailSections {
+            DetailsSectionsOrderSection(accentColor: accentColor)
+        } else if leaf == .trackingAddons {
+            TrackingAddonsManageSheet(accentColor: accentColor)
+                .environment(\.settingsSheetAsPage, true)
+        } else if leaf == .aiSubtitles {
+            AISubtitleOptionsSheet(accentColor: accentColor)
+                .environment(\.settingsSheetAsPage, true)
+        } else if leaf == .pluginsWeb {
+            PluginWebSetupSheet(accentColor: accentColor)
+                .environment(\.settingsSheetAsPage, true)
+        }
+        #if os(tvOS)
+        if leaf == .diagHistory {
+            PlaybackDiagnosticHistoryView(accentColor: accentColor)
+                .environment(\.settingsSheetAsPage, true)
+        }
+        #endif
+        ForEach(Array(leaf.sections(essentialMode: essentialModeEnabled).enumerated()), id: \.offset) { _, section in
+            let sectionID = "\(leaf.rawValue)|\(section ?? "")"
+            let isEmpty = emptySections.contains(sectionID) && leaf.children(in: section).isEmpty
+            VStack(alignment: .leading, spacing: 14) {
+                if let section, !isEmpty {
+                    Text(L10n.string(SettingsLeaf.sectionKey(section), fallback: section))
+                        .font(.appFont(size: 20, weight: .bold))
+                        .textCase(.uppercase)
+                        .kerning(1.2)
+                        .foregroundColor(.white.opacity(0.56))
+                        .padding(.leading, 6)
+                }
+                if section == nil {
+                    ForEach(leaf.sources) { category in
+                        categoryContent(category)
+                    }
+                } else {
+                    let sectionChildren = leaf.children(in: section)
+                    VStack(alignment: .leading, spacing: 0) {
+                        if !sectionChildren.isEmpty, !leaf.listsChildrenLast {
+                            leafRows(sectionChildren, lockToFirst: false)
+                        }
+                        ForEach(leaf.sources) { category in
+                            categoryContent(category)
+                        }
+                        if !sectionChildren.isEmpty, leaf.listsChildrenLast {
+                            leafRows(sectionChildren, lockToFirst: false)
+                        }
+                    }
+                    .modifier(SettingsSectionCard(isHidden: isEmpty))
+                    .phoneSettingsGroup(L10n.string(SettingsLeaf.sectionKey(section ?? ""), fallback: section ?? ""))
+                    .transformPreference(SettingsSectionHasRowsKey.self) { $0 = $0 ?? false }
+                    .onPreferenceChange(SettingsSectionHasRowsKey.self) { hasRows in
+                        if hasRows == false {
+                            emptySections.insert(sectionID)
+                        } else {
+                            emptySections.remove(sectionID)
+                        }
+                    }
+                }
+            }
+            .environment(\.settingsPlace, SettingsPlace(leaf, section))
+        }
+    }
+
     /// A page is on screen: a search going to one of its categories waits for the rows from
     /// here on.
     private func pageShownForSearch(_ leaf: SettingsLeaf) {
@@ -4159,6 +4197,7 @@ struct SettingsView: View {
                 ) {
                     openLeaf(leaf)
                 }
+                .phoneSettingsPage(PhoneSettings.pagePrefix + leaf.rawValue)
                 .focused($focusedLeafRow, equals: leaf)
                 // Not while a page is closing: focus is on its way back to
                 // the row that opened it, which may not be the first.
@@ -4205,9 +4244,11 @@ struct SettingsView: View {
             WhatsNewSettingsView(
                 accentColor: accentColor,
                 onOpenSetting: { entry in
+                    if phonePlace != nil { PhoneRemote.shared.openSettings(PhoneSettings.place(of: entry) ?? "", entry.localizedTitle); return }
                     openSettingEntry(entry, returnsToResults: false)
                 },
                 onOpenCategory: { category in
+                    if phonePlace != nil { PhoneRemote.shared.openSettings(category.rawValue, ""); return }
                     if useDesktopSettingsLayout {
                         // To the group that holds the category, with its pages listed.
                         let group = SettingsPageGroup.containing(category)
@@ -4223,6 +4264,7 @@ struct SettingsView: View {
                 },
                 onDismiss: {
                     whatsNewDismissedVersion = WhatsNewSettings.currentVersion
+                    if phonePlace != nil { PhoneRemote.shared.openSettings("", ""); return }
                     if useDesktopSettingsLayout {
                         let group = SettingsPageGroup.you
                         groupSelection = group
@@ -5585,6 +5627,7 @@ private struct SettingsGroupPageRow: View {
         .focused($isFocused)
         .settingsSearchAnchor(title: title, focus: $isFocused)
         .focusEffectDisabledIfAvailable()
+        .phoneSetting { .init(kind: .page, title: title, subtitle: subtitle, value: value ?? "", symbol: iconName, asset: glyphImageName ?? imageName, isGlyph: glyphImageName != nil, act: { _ in action() }) }
     }
 }
 
@@ -5617,6 +5660,7 @@ private struct SettingsManagerSection<Content: View>: View {
                 }
             }
         }
+        .phoneSettingsGroup(L10n.string(SettingsLeaf.sectionKey(title), fallback: title))
     }
 }
 
@@ -5630,6 +5674,13 @@ private struct SettingsNoteRow: View {
     @Environment(\.settingsInCard) private var inCard
 
     var body: some View {
+        row.phoneSetting {
+            .init(kind: .note, title: title, subtitle: subtitle, value: value ?? "")
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         if inCard {
             line
                 .overlay(alignment: .bottom) {
@@ -5698,6 +5749,7 @@ private struct SettingsOpenRow: View {
         .focusEffectDisabledIfAvailable()
         .entryLockable()
         .modifier(SettingsDisabledDimming())
+        .phoneSetting { .init(kind: .action, title: title, subtitle: subtitle, value: value, act: { _ in action() }) }
     }
 }
 
@@ -10246,6 +10298,25 @@ private struct PlayerBadgesSettingsGroup: View {
     }
 }
 
+/// Leads to the series of `PhoneEpisodesView`, while a phone asks for new episodes.
+private struct PhoneEpisodesRow: View {
+    let accentColor: Color
+
+    @ObservedObject private var notices = PhoneNotices.shared
+    @State private var isShown = false
+
+    var body: some View {
+        if EpisodeNoticeChoices.isOffered {
+            SettingsActionRow(
+                title: L10n.string("phone_episodes", fallback: "Episode Alerts"),
+                subtitle: L10n.string("phone_episodes_row_subtitle", fallback: "Which series your phone hears about when they have a new episode"),
+                value: "", accentColor: accentColor
+            ) { isShown = true }
+                .fullScreenCover(isPresented: $isShown) { PhoneEpisodesView(accentColor: accentColor) }
+        }
+    }
+}
+
 private struct LayoutDiscoverySettingsView: View {
     let accentColor: Color
     @Environment(\.settingsPlace) private var settingsPlace
@@ -10911,6 +10982,9 @@ private struct LayoutDiscoverySettingsView: View {
                         showingPhoneRemote = true
                     }
                     .settingsLeaf(.cd, section: "PHONE REMOTE")
+
+                    PhoneEpisodesRow(accentColor: accentColor)
+                        .settingsLeaf(.cd, section: "PHONE REMOTE")
 
                     SettingsActionRow(
                         title: L10n.string("phone_remote_forget", fallback: "Forget All Phones"),
@@ -12789,6 +12863,7 @@ private struct IntegrationSettingsView: View {
                 ) {
                     showingTmdbOptions = true
                 }
+                .phoneSettingsPage(PhoneSettings.Sheet.tmdb.place)
                 .settingsLeaf(.int, section: "INTEGRATIONS")
 
                 SettingsGroupPageRow(
@@ -12800,6 +12875,7 @@ private struct IntegrationSettingsView: View {
                 ) {
                     showingMdbListOptions = true
                 }
+                .phoneSettingsPage(PhoneSettings.Sheet.mdbList.place)
                 .settingsLeaf(.int, section: "INTEGRATIONS")
 
                 SettingsGroupPageRow(
@@ -12810,6 +12886,7 @@ private struct IntegrationSettingsView: View {
                 ) {
                     showingAniListOptions = true
                 }
+                .phoneSettingsPage(PhoneSettings.Sheet.anime.place)
                 .settingsLeaf(.int, section: "INTEGRATIONS")
             }
             .settingsPlaces([SettingsPlace(.int, "INTEGRATIONS")])
@@ -19197,6 +19274,353 @@ struct ProviderLoginGlassButton: View {
     }
 }
 
+/// Everything about finding where to skip in one window: how it works, its switches, and sharing what was found.
+/// Home and the player's end open it as well, with a question. Nothing is sent before the viewer has chosen.
+struct ThemeprintSheet: View {
+    enum Question { case afterUpdate, afterMatch }
+
+    /// Asked about sharing: the window closes with the answer.
+    var question: Question?
+
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(SettingsKey.amoled) private var amoled = false
+    @AppStorage(SettingsKey.bodyColor) private var bodyColor = SettingsBackground.charcoal.rawValue
+    @AppStorage(SettingsKey.theme) private var theme = SettingsAccent.white.rawValue
+    @AppStorage(SettingsKey.openingBySound) private var openingBySound = true
+    @AppStorage(SettingsKey.openingAhead) private var openingAhead = false
+    @AppStorage(SettingsKey.creditsByPicture) private var creditsByPicture = true
+    @AppStorage(SettingsKey.creditsAhead) private var creditsAhead = false
+    @AppStorage(SettingsKey.offerMarking) private var offerMarking = true
+    @State private var sharingWay: OpeningShare.Way?
+    @State private var isUndecided = false
+    @State private var isTurnedOn = false
+    @State private var signsIn = false
+    @FocusState private var focusedChoice: Choice?
+
+    private enum Choice { case anonymous, gitHub, off }
+
+    private let profile = ProfileSettings.activeProfileScope
+    private var accentColor: Color { SettingsAccent.color(for: theme) }
+
+    var body: some View {
+        ZStack {
+            Color.nuvioBackground(amoled: amoled, body: bodyColor).ignoresSafeArea()
+            ViewThatFits(in: .vertical) {
+                page(isLong: false)
+                ScrollView { page(isLong: true) }
+            }
+        }
+        .onAppear {
+            updateSharing()
+            if question != nil { focusedChoice = OpeningInbox.site == nil ? .gitHub : .anonymous }
+        }
+        .sheet(isPresented: $signsIn, onDismiss: updateSharing) {
+            OpeningSignInSheet { _ in
+                ProfileSettings.store(for: profile).set(true, forKey: SettingsKey.askedToShareOpenings)
+                OpeningShare.start(for: profile)
+                if question != nil { dismiss() }
+            }
+        }
+    }
+
+    /// In a language whose texts don't fit the screen it scrolls with the focus, so the last things are the buttons.
+    private func page(isLong: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            heading
+            HStack(alignment: .top, spacing: 24) {
+                shows
+                movies
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            doesNotFit
+            SettingsMarkingRow(
+                title: L10n.string("tvos_settings_offer_marking", fallback: "Offer to Mark by Hand"),
+                subtitle: L10n.string(
+                    "tvos_settings_offer_marking_subtitle",
+                    fallback: "Nothing found? This button in the place of Skip lets you mark the opening, ending or credits by hand. Off: hold Skip, or ••• → Speed → Options."
+                ),
+                isOn: $offerMarking,
+                accentColor: accentColor
+            )
+            .focusSection()
+            sharing(buttonsLast: isLong)
+        }
+        .frame(width: 1_480)
+        .padding(.horizontal, 56)
+        .padding(.vertical, 22)
+    }
+
+    private var heading: some View {
+        HStack(spacing: 20) {
+            ThemeprintMark().frame(width: 72, height: 72)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: "themeprint")
+                    .font(.system(size: 40, weight: .heavy))
+                    .tracking(-1.2)
+                    .foregroundColor(.white)
+                Text(question == .afterMatch
+                    ? L10n.string(
+                        "tvos_share_found_now",
+                        fallback: "Nuvio found where to skip in what you just watched. Share the times, so the next viewer gets the Skip button right away."
+                    )
+                    : L10n.string(
+                        "tvos_share_found_update",
+                        fallback: "Nuvio finds by itself where to skip, so the Skip buttons fit the very file you play."
+                    ))
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundColor(.white.opacity(0.62))
+            }
+        }
+    }
+
+    private var shows: some View {
+        card(
+            "waveform",
+            L10n.string("tvos_share_found_shows", fallback: "TV Shows and Anime"),
+            L10n.string(
+                "tvos_share_found_shows_how",
+                fallback: "Nuvio knows an opening and an ending by the sound of the song, in anime movies too. An anime's songs are ready, another show's are learned from the episodes you watch."
+            ) + " " + L10n.string(
+                "tvos_share_found_shows_picture",
+                fallback: "When nothing else tells the ending, it looks for the closing credits in pictures of the last minutes."
+            )
+        ) {
+            SettingsToggleRow(
+                title: L10n.string("tvos_settings_opening_by_sound", fallback: "Openings and Endings by Sound"),
+                subtitle: L10n.string("tvos_settings_opening_by_sound_short", fallback: "While the episode plays"),
+                isOn: $openingBySound,
+                accentColor: accentColor
+            )
+            SettingsToggleRow(
+                title: L10n.string("tvos_settings_opening_ahead", fallback: "Look Through the Whole File"),
+                subtitle: L10n.string(
+                    "tvos_settings_opening_ahead_short", fallback: "Finds them right after the start, over a second connection"
+                ),
+                isOn: $openingAhead,
+                accentColor: accentColor
+            )
+            .disabled(!openingBySound)
+        }
+    }
+
+    private var movies: some View {
+        card(
+            "film",
+            L10n.string("tvos_share_found_movies", fallback: "Movies"),
+            L10n.string(
+                "tvos_share_found_movies_how",
+                fallback: "Nuvio looks at pictures of the movie's end, anime movies too, and finds the closing credits and the scenes between and after them. This works the Apple TV harder for a few minutes, but never when memory is short."
+            )
+        ) {
+            SettingsToggleRow(
+                title: L10n.string("tvos_settings_credits_by_picture", fallback: "Credits and Scenes Between Them by Picture"),
+                subtitle: L10n.string("tvos_settings_credits_by_picture_short", fallback: "While the movie plays"),
+                isOn: $creditsByPicture,
+                accentColor: accentColor
+            )
+            SettingsToggleRow(
+                title: L10n.string("tvos_settings_credits_ahead", fallback: "Look Right After the Start"),
+                subtitle: L10n.string("tvos_settings_credits_ahead_subtitle", fallback: "Off: looks only 25 minutes before the movie ends"),
+                isOn: $creditsAhead,
+                accentColor: accentColor
+            )
+            .disabled(!creditsByPicture)
+        }
+    }
+
+    /// How to say that a time is wrong, with the button as it looks in the player.
+    private var doesNotFit: some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 10) {
+                Image(systemName: "forward.end.fill").font(.system(size: 14, weight: .bold))
+                    .frame(width: 28, height: 28).background(Circle().fill(.black.opacity(0.1)))
+                Text(L10n.string("skip_intro", fallback: "Skip Intro")).font(.system(size: 18, weight: .bold))
+            }
+            .foregroundColor(.black)
+            .padding(.leading, 8)
+            .padding(.trailing, 18)
+            .frame(height: 44)
+            .background(.white, in: Capsule())
+            HStack(spacing: 10) {
+                Image(systemName: "hand.thumbsdown").font(.system(size: 16, weight: .semibold))
+                Text(L10n.string("player_opening_does_not_fit", fallback: "Opening Doesn't Fit")).font(.system(size: 17, weight: .medium))
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 18)
+            .frame(height: 38)
+            .background(Color(red: 1, green: 0.26, blue: 0.27), in: Capsule())
+            .padding(3)
+            .background(.white.opacity(0.12), in: Capsule())
+            Text(L10n.string(
+                "tvos_share_found_wrong",
+                fallback: "Wrong time? Hold Skip and choose Doesn't Fit. If you share, it goes to the database and is listed on the Themeprint website. Take it back in the player: ••• → Speed → Options."
+            ))
+            .font(.appFont(size: 19, weight: .medium))
+            .foregroundColor(.white.opacity(0.8))
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 10)
+        }
+        .lineLimit(2)
+        .padding(.horizontal, 28)
+        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+        .background(AppPanelStyle.shape().fill(.white.opacity(0.07)))
+        .overlay(AppPanelStyle.shape().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func sharing(buttonsLast: Bool) -> some View {
+        card(
+            "person.2.fill",
+            L10n.string("tvos_share_found_title", fallback: "Help Everyone Skip"),
+            L10n.string(
+                "tvos_share_found_database",
+                fallback: "Everything Nuvio finds goes into one database for all its users, so the next viewer gets the Skip button right away. Please leave sharing on: every episode and movie you watch helps to build it."
+            )
+        ) {
+            if buttonsLast { notes }
+            HStack(spacing: 14) {
+                // Until there is an inbox, a GitHub account is the only way.
+                if OpeningInbox.site != nil {
+                    choice(.anonymous, L10n.string("tvos_share_openings_on", fallback: "Share Anonymously"))
+                }
+                choice(.gitHub, L10n.string("tvos_share_openings_account", fallback: "Share with GitHub"))
+                choice(.off, L10n.string("tvos_share_openings_off", fallback: "Don't Share"))
+                // As high as the buttons with any text, or the window would change its size with a choice and lose the focus.
+                Text(sharingState)
+                    .font(.appFont(size: 18, weight: .medium))
+                    .foregroundColor(.white.opacity(0.8))
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: .infinity, maxHeight: 58, alignment: .leading)
+                    .padding(.leading, 12)
+            }
+            .padding(.vertical, 4)
+            .focusSection()
+            if !buttonsLast { notes }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var notes: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            note("checkmark.seal", L10n.string(
+                "tvos_share_found_github_why",
+                fallback: "With GitHub: more trusted, because everybody sees who sent it. Nuvio uses these times first. Your username will be public."
+            ))
+            note("person.fill.questionmark", L10n.string(
+                "tvos_share_found_anonymous_why",
+                fallback: "Anonymously: no account needed. Only a random ID and a hashed IP address are kept, privately, to block spam."
+            ))
+            note("checkmark.circle", L10n.string(
+                "tvos_share_found_shared",
+                fallback: "Shared: title and episode, times (wrong ones too), audio fingerprint, text of wrongly found credits, and file info (size, length, languages, hashed name)"
+            ))
+            note("lock", L10n.string("tvos_share_found_never", fallback: "Never shared: stream links or personal data"))
+        }
+    }
+
+    // MARK: Sharing
+
+    private var chosen: Choice? {
+        switch sharingWay {
+        case .anonymous: .anonymous
+        case .gitHub: .gitHub
+        case nil: isUndecided && OpeningInbox.site != nil ? .anonymous : isTurnedOn ? nil : .off
+        }
+    }
+
+    private var sharingState: String {
+        switch (sharingWay, chosen) {
+        case (.gitHub(let userName), _):
+            L10n.format("tvos_settings_share_openings_account", fallback: "Signed in to GitHub as %@", userName)
+        case (.anonymous, _):
+            L10n.string("tvos_share_found_on", fallback: "Sharing is on, without an account")
+        case (nil, .anonymous):
+            L10n.string(
+                "tvos_share_found_undecided",
+                fallback: "Nothing has been sent yet. Sharing is on once you close this window, unless you choose Don't Share."
+            )
+        case (nil, .off):
+            L10n.string("tvos_share_found_off", fallback: "Nothing is sent. The Skip buttons work for you all the same.")
+        case (nil, _):
+            L10n.string("tvos_share_found_ended", fallback: "Nothing is sent from this Apple TV. Choose how to share.")
+        }
+    }
+
+    private func updateSharing() {
+        let settings = ProfileSettings.store(for: profile)
+        isTurnedOn = settings.bool(forKey: SettingsKey.shareOpenings)
+        isUndecided = OpeningShare.isUndecided(settings)
+        sharingWay = isTurnedOn ? OpeningShare.way(of: profile) : nil
+    }
+
+    private func choose(_ choice: Choice) {
+        guard choice != chosen || isUndecided || question != nil else { return }
+        guard choice != .gitHub else {
+            signsIn = true
+            return
+        }
+        ProfileSettings.store(for: profile).set(true, forKey: SettingsKey.askedToShareOpenings)
+        if choice == .anonymous { OpeningShare.start(for: profile, anonymously: true) } else { OpeningShare.stop(for: profile) }
+        updateSharing()
+        if question != nil { dismiss() }
+    }
+
+    // MARK: Parts
+
+    private func choice(_ choice: Choice, _ title: String) -> some View {
+        let isFocused = focusedChoice == choice, isChosen = chosen == choice
+        return Button { choose(choice) } label: {
+            HStack(spacing: 12) {
+                if isChosen { Image(systemName: "checkmark").font(.system(size: 20, weight: .bold)) }
+                Text(title).font(.appFont(size: 22, weight: .semibold)).lineLimit(1).fixedSize()
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 30)
+            .frame(height: 58)
+            .background(Capsule().fill(.white.opacity(isChosen ? 0.2 : 0.08)))
+            .overlay(Capsule().strokeBorder(
+                isFocused ? AppFocusOutline.color : .white.opacity(0.12), lineWidth: isFocused ? AppFocusOutline.width : 1
+            ))
+        }
+        .buttonStyle(PosterCardButtonStyle())
+        .focused($focusedChoice, equals: choice)
+        .focusEffectDisabledIfAvailable()
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
+    }
+
+    private func card(_ icon: String, _ title: String, _ text: String, @ViewBuilder _ content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.system(size: 26, weight: .semibold)).frame(width: 40)
+                Text(title).font(.appFont(size: 28, weight: .bold))
+            }
+            .foregroundColor(.white)
+            Text(text)
+                .font(.appFont(size: 19, weight: .medium))
+                .foregroundColor(.white.opacity(0.62))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxHeight: .infinity, alignment: .top)
+            content()
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(AppPanelStyle.shape().fill(.white.opacity(0.07)))
+        .overlay(AppPanelStyle.shape().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+        .focusSection()
+    }
+
+    private func note(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: icon).font(.system(size: 18, weight: .semibold)).frame(width: 26)
+            Text(text).font(.appFont(size: 18, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundColor(.white.opacity(0.62))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 private struct PlaybackSettingsView: View {
     let accentColor: Color
     @Environment(\.settingsPlace) private var settingsPlace
@@ -19228,26 +19652,8 @@ private struct PlaybackSettingsView: View {
     @AppStorage(SettingsKey.stillWatchingPromptEnabled) private var stillWatchingPromptEnabled = false
     @AppStorage(SettingsKey.autoSkipIntro) private var autoSkipIntro = false
     @AppStorage(SettingsKey.openingBySound) private var openingBySound = true
-    @AppStorage(SettingsKey.openingAhead) private var openingAhead = false
-    @AppStorage(SettingsKey.shareOpenings) private var shareOpenings = false
-    @State private var sharingWay: OpeningShare.Way?
-    @State private var showingOpeningSharing = false
-    private var sharingState: String {
-        switch sharingWay {
-        case .gitHub(let userName):
-            L10n.format("tvos_settings_share_openings_account", fallback: "Signed in to GitHub as %@", userName)
-        case .anonymous:
-            L10n.string(
-                "tvos_settings_share_openings_anonymous",
-                fallback: "Shared without an account. To use your GitHub account, turn sharing off and on again."
-            )
-        case nil:
-            L10n.string(
-                "tvos_settings_share_openings_no_account",
-                fallback: "Nothing is sent from this Apple TV yet. Turn sharing off and on again to choose how."
-            )
-        }
-    }
+    @AppStorage(SettingsKey.creditsByPicture) private var creditsByPicture = true
+    @State private var showingThemeprint = false
     @AppStorage(SettingsKey.autoSkipRecap) private var autoSkipRecap = false
     @AppStorage(SettingsKey.autoSkipOutro) private var autoSkipOutro = false
     @AppStorage(SettingsKey.autoSkipMovieCredits) private var autoSkipMovieCredits = false
@@ -19992,75 +20398,24 @@ private struct PlaybackSettingsView: View {
                 .disabled(!skipIntroEnabled)
                 .settingsLeaf(.pbSkip, section: "SKIP SEGMENTS")
 
-                SettingsToggleRow(
-                    title: L10n.string("tvos_settings_opening_by_sound", fallback: "Recognize Openings and Endings by Sound"),
+                SettingsActionRow(
+                    title: L10n.string("tvos_settings_themeprint", fallback: "Themeprint"),
                     subtitle: L10n.string(
-                        "tvos_settings_opening_by_sound_subtitle",
-                        fallback: "When nobody has marked them: an anime's from AnimeThemes, other openings from the episodes you watch"
+                        "tvos_settings_themeprint_subtitle",
+                        fallback: "Finds openings, endings and movie credits by itself, so you can skip them"
                     ),
-                    isOn: $openingBySound,
-                    accentColor: accentColor
-                )
+                    value: openingBySound || creditsByPicture
+                        ? L10n.string("tvos_common_on", fallback: "On") : L10n.string("tvos_common_off", fallback: "Off"),
+                    accentColor: accentColor,
+                    mark: AnyView(ThemeprintMark().frame(width: 46, height: 46))
+                ) {
+                    showingThemeprint = true
+                }
                 .disabled(!skipIntroEnabled)
                 .settingsLeaf(.pbSkip, section: "SKIP SEGMENTS")
-                .onAppear { sharingWay = OpeningShare.way(of: ProfileSettings.activeProfileScope) }
-                .onChange(of: openingBySound) { _, isOn in
-                    // What was found is worth the most to everybody else.
-                    if isOn, OpeningInbox.site != nil, !OpeningShare.isSharing(ProfileSettings.activeProfileScope, settings: ProfileSettings.current) {
-                        showingOpeningSharing = true
-                    }
-                }
-                .sheet(isPresented: $showingOpeningSharing, onDismiss: {
-                    sharingWay = OpeningShare.way(of: ProfileSettings.activeProfileScope)
-                    // Closed without choosing, it stays off.
-                    shareOpenings = OpeningShare.isSharing(ProfileSettings.activeProfileScope, settings: ProfileSettings.current)
-                    if openingBySound { ProfileSettings.current.set(true, forKey: SettingsKey.askedToShareOpenings) }
-                }) {
-                    OpeningSharingSheet()
-                }
-
-                if openingBySound {
-                    SettingsToggleRow(
-                        title: L10n.string("tvos_settings_opening_ahead", fallback: "Look Through the Whole File"),
-                        subtitle: L10n.string(
-                            "tvos_settings_opening_ahead_subtitle",
-                            fallback: "Finds known openings and endings right after the start: reads a few seconds of sound here and there, over a second connection while the buffer is healthy. Off: only while paused, otherwise in what is already loaded."
-                        ),
-                        isOn: $openingAhead,
-                        accentColor: accentColor
-                    )
-                    .disabled(!skipIntroEnabled)
-                    .settingsLeaf(.pbSkip, section: "SKIP SEGMENTS")
-                }
-
-                if openingBySound {
-                    SettingsToggleRow(
-                        title: L10n.string("tvos_settings_share_openings", fallback: "Share Found Openings and Endings"),
-                        subtitle: L10n.string(
-                            "tvos_settings_share_openings_subtitle",
-                            fallback: "So others can skip them right away: the more of us share, the better. Public on GitHub: the show and episode, the file's size, length and languages, the times and the fingerprint. Never links, and the file's name only as a hash."
-                        ),
-                        isOn: $shareOpenings,
-                        accentColor: accentColor
-                    )
-                    .disabled(!skipIntroEnabled)
-                    .settingsLeaf(.pbSkip, section: "SKIP SEGMENTS")
-                    .onChange(of: shareOpenings) { _, isOn in
-                        if !isOn {
-                            OpeningShare.stop(for: ProfileSettings.activeProfileScope)
-                            sharingWay = nil
-                        } else if OpeningShare.way(of: ProfileSettings.activeProfileScope) == nil {
-                            showingOpeningSharing = true
-                        }
-                    }
-
-                    if shareOpenings, !showingOpeningSharing {
-                        Text(sharingState)
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundColor(.white.opacity(0.62))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 20)
-                    }
+                .settingsSearchPage(.themeprint, isPresented: $showingThemeprint)
+                .sheet(isPresented: $showingThemeprint, onDismiss: { OpeningShare.windowClosed(for: ProfileSettings.activeProfileScope) }) {
+                    ThemeprintSheet()
                 }
 
                 SettingsToggleRow(
@@ -21999,6 +22354,7 @@ private struct PlayerButtonsSettingsSection: View {
                         move(index, up: false)
                     }
                 }
+                .phoneSetting { .init(kind: .toggle, title: button.title, subtitle: subtitle(for: button), isOn: isEnabled(button), canMoveUp: index > 0, canMoveDown: index < buttons.count - 1, act: { $0 == "flip" ? toggle(button) : move(index, up: $0 == "up") }) }
                 .id(button.id)
             }
 
@@ -22163,6 +22519,7 @@ private struct InSightSectionsSettingsSection: View {
                         move(index, up: false)
                     }
                 }
+                .phoneSetting { .init(kind: .toggle, title: title(for: tab), subtitle: subtitle(for: tab), isOn: isEnabled(tab), canMoveUp: index > 0, canMoveDown: index < tabs.count - 1, act: { $0 == "flip" ? toggle(tab) : move(index, up: $0 == "up") }) }
                 .id(tab.id)
             }
         }
@@ -22260,6 +22617,13 @@ private struct SubtitlePresetSettingsRow: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        row.phoneSetting {
+            .init(kind: .action, title: preset.name, subtitle: subtitleText, value: isActive ? L10n.string("settings_fusion_badge_url_active", fallback: "Active") : L10n.string("common_load", fallback: "Load"), symbol: "captions.bubble.fill")
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         HStack(spacing: 14) {
             rowButton
 
@@ -23082,6 +23446,13 @@ private struct SubtitleColorRow: View {
     @FocusState private var focusedHex: String?
 
     var body: some View {
+        row.phoneSetting {
+            .init(kind: .colors, title: title, subtitle: subtitle, picked: colors.first { $0.caseInsensitiveCompare(selection) == .orderedSame } ?? "", options: colors.map { .init(id: $0, name: $0, color: $0) }, act: { selection = $0 })
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         if inCard {
             // In a section card: a divider below, no plate of its own.
             line
@@ -30487,6 +30858,13 @@ private struct HomeCatalogOrderRow: View {
     private var isFocused: Bool { focus.wrappedValue == .row(rowID) }
 
     var body: some View {
+        row.phoneSetting {
+            .init(kind: canToggle ? .toggle : .note, title: title, subtitle: addonName ?? "", isOn: isEnabled, canMoveUp: canMoveUp, canMoveDown: canMoveDown, act: { $0 == "flip" ? onToggle() : onMove($0 == "up") })
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         HStack(spacing: 14) {
             Button(action: onToggle) {
                 SettingsRowShell(isFocused: isFocused, accentColor: accentColor) {
@@ -30632,6 +31010,13 @@ private struct DetailsSectionOrderRow: View {
     private var isFocused: Bool { focus.wrappedValue == .section(section.id) }
 
     var body: some View {
+        row.phoneSetting {
+            .init(kind: .toggle, title: section.title, subtitle: section.subtitle, isOn: isEnabled, canMoveUp: canMoveUp, canMoveDown: canMoveDown, act: { $0 == "flip" ? onToggle() : onMove($0 == "up") })
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         HStack(spacing: 14) {
             Button(action: onToggle) {
                 SettingsRowShell(isFocused: isFocused, accentColor: accentColor) {
@@ -30836,6 +31221,7 @@ private struct CollectionsSettingsSection: View {
                 .foregroundColor(.white.opacity(0.5))
                 .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .phoneSetting { .init(kind: .note, title: L10n.string("tvos_settings_no_collections_yet_use_new_collection_or_9375fe6e", fallback: "No collections yet. Use New Collection, or Import a JSON backup.")) }
         } else {
             ForEach(Array(collections.enumerated()), id: \.offset) { index, collection in
                 CollectionSettingsRow(
@@ -31059,6 +31445,13 @@ private struct CollectionsGlassButton: View {
     @FocusState private var focused: Bool
 
     var body: some View {
+        button.phoneSetting {
+            .init(kind: .action, title: title, isEnabled: !disabled, symbol: systemImage)
+        }
+    }
+
+    @ViewBuilder
+    private var button: some View {
         Button(action: action) {
             HStack(spacing: 10) {
                 if let systemImage { Image(systemName: systemImage) }
@@ -32260,6 +32653,13 @@ private struct CollectionSettingsRow: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        row.phoneSetting {
+            .init(kind: .action, title: name, subtitle: detail)
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         HStack(spacing: 14) {
             Button(action: onEdit) {
                 SettingsRowShell(isFocused: isFocused, accentColor: accentColor) {
@@ -34761,9 +35161,12 @@ struct SettingsGroup<Content: View>: View {
     let subtitle: String
     @ViewBuilder let content: Content
     @Environment(\.settingsGroupChromeHidden) private var chromeHidden
+    @Environment(\.phoneSettings) private var isForPhone
 
     var body: some View {
-        if chromeHidden {
+        if isForPhone, !chromeHidden {
+            VStack { content }.phoneSettingsGroup(title, subtitle)
+        } else if chromeHidden {
             // Rows only. A sheet opened from a row must draw its own sections
             // in full, so the flag stops here.
             VStack(spacing: 0) {
@@ -34831,6 +35234,56 @@ struct SettingsSwitchDisplay {
     }
 }
 
+/// A switch of the Themeprint window: whether the player offers to mark by hand what nobody found, with the button as it looks there.
+struct SettingsMarkingRow: View {
+    let title: String
+    let subtitle: String
+    @Binding var isOn: Bool
+    let accentColor: Color
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        Button { isOn.toggle() } label: {
+            HStack(spacing: 14) {
+                HStack(spacing: 10) {
+                    ThemeprintMark().frame(width: 28, height: 28).clipShape(Circle())
+                    Text(L10n.string("player_mark_offer_opening", fallback: "Mark Opening")).font(.system(size: 18, weight: .bold))
+                }
+                .foregroundColor(.white)
+                .padding(.leading, 8)
+                .padding(.trailing, 18)
+                .frame(height: 44)
+                .background(.white.opacity(0.16), in: Capsule())
+                Text(subtitle)
+                    .font(.appFont(size: 19, weight: .medium))
+                    .foregroundColor(.white.opacity(0.8))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, 10)
+                Spacer(minLength: 24)
+                Capsule()
+                    .fill(isOn ? accentColor : .white.opacity(0.24))
+                    .frame(width: 54, height: 30)
+                    .overlay(alignment: isOn ? .trailing : .leading) {
+                        Circle().fill(isOn && accentColor == .white ? .black : .white).frame(width: 22, height: 22).padding(4)
+                    }
+            }
+            .lineLimit(2)
+            .padding(.horizontal, 28)
+            .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
+            .background(AppPanelStyle.shape().fill(.white.opacity(0.07)))
+            .overlay(AppPanelStyle.shape().strokeBorder(
+                isFocused ? AppFocusOutline.color : .white.opacity(0.12), lineWidth: isFocused ? AppFocusOutline.width : 1
+            ))
+        }
+        .buttonStyle(PosterCardButtonStyle())
+        .focused($isFocused)
+        .settingsSearchAnchor(title: title, focus: $isFocused)
+        .focusEffectDisabledIfAvailable()
+        .accessibilityLabel(title)
+        .accessibilityValue(isOn ? L10n.string("tvos_common_on", fallback: "On") : L10n.string("tvos_common_off", fallback: "Off"))
+    }
+}
+
 struct SettingsToggleRow: View {
     let title: String
     let subtitle: String
@@ -34892,6 +35345,7 @@ struct SettingsToggleRow: View {
         // the cover lifts, also when the row's isEnabled does not change with it.
         .onChange(of: isEnvironmentEnabled, initial: true) { updateDisplay() }
         .onChange(of: isPageCovered) { updateDisplay() }
+        .phoneSetting { .init(kind: .toggle, title: title, subtitle: subtitle, isOn: isOn, isEnabled: canInteract, act: { _ in isOn.toggle() }) }
     }
 
     private func updateDisplay() {
@@ -34947,6 +35401,12 @@ struct SettingsOptionRow: View {
                 Button(optionLabel(option)) { selection = option }
             }
         }
+        .phoneSetting {
+            .init(
+                kind: .option, title: title, subtitle: subtitle, value: optionLabel(currentStored), picked: currentStored,
+                options: options.filter { !disabledOptions.contains($0) }.map { .init(id: $0, name: optionLabel($0)) }, act: { selection = $0 }
+            )
+        }
     }
 
     private var currentStored: String {
@@ -34999,6 +35459,12 @@ struct SettingsChoiceRow: View {
             ForEach(options, id: \.self) { option in
                 Button(displayLabel(for: option)) { selection = option }
             }
+        }
+        .phoneSetting {
+            .init(
+                kind: .option, title: title, subtitle: subtitle, value: displayLabel(for: currentStored), picked: currentStored,
+                options: options.map { .init(id: $0, name: displayLabel(for: $0)) }, act: { selection = $0 }
+            )
         }
     }
 
@@ -35059,6 +35525,13 @@ private struct SettingsStepperRow: View {
         .settingsSearchAnchor(title: title, focus: $isFocused)
         .focusEffectDisabledIfAvailable()
         .modifier(SettingsDisabledDimming())
+        .phoneSetting {
+            .init(
+                kind: .stepper, title: title, subtitle: subtitle, value: displayValue ?? "\(value)\(suffix)",
+                canMoveUp: value < range.upperBound, canMoveDown: value > range.lowerBound,
+                act: { value = min(range.upperBound, max(range.lowerBound, value + ($0 == "+" ? step : -step))) }
+            )
+        }
     }
 }
 
@@ -35106,6 +35579,7 @@ struct SettingsTextFieldRow: View {
         .focusEffectDisabledIfAvailable()
         .entryLockable()
         .modifier(SettingsDisabledDimming())
+        .phoneSetting { .init(kind: .text, title: title, subtitle: subtitle, value: text.isEmpty ? placeholder : isSecure ? "••••••" : text) }
     }
 }
 
@@ -35177,6 +35651,7 @@ struct SettingsNativeTextFieldRow: View {
         .entryLockable()
         .settingsSearchAnchor(title: title, focus: $isFocused)
         .modifier(SettingsDisabledDimming())
+        .phoneSetting { .init(kind: .text, title: title, subtitle: [subtitle, status ?? ""].filter { !$0.isEmpty }.joined(separator: " "), value: text.isEmpty ? placeholder : isSecure || hidesText ? "••••••" : text) }
     }
 
     private var displayText: String {
@@ -35340,6 +35815,8 @@ struct SettingsActionRow: View {
     let subtitle: String
     let value: String
     let accentColor: Color
+    /// A picture before the title.
+    var mark: AnyView?
     let action: () -> Void
 
     @FocusState private var isFocused: Bool
@@ -35347,6 +35824,7 @@ struct SettingsActionRow: View {
     var body: some View {
         Button(action: action) {
             SettingsRowShell(isFocused: isFocused, accentColor: accentColor) {
+                mark
                 SettingsRowText(title: title, subtitle: subtitle)
 
                 Spacer(minLength: 24)
@@ -35367,6 +35845,7 @@ struct SettingsActionRow: View {
         .focusEffectDisabledIfAvailable()
         .entryLockable()
         .modifier(SettingsDisabledDimming())
+        .phoneSetting { .init(kind: .action, title: title, subtitle: subtitle, value: value, act: { _ in action() }) }
     }
 }
 
@@ -35379,6 +35858,13 @@ private struct SettingsInfoRow: View {
     @Environment(\.settingsInCard) private var inCard
 
     var body: some View {
+        row.phoneSetting {
+            .init(kind: .info, title: title, value: value)
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         if inCard {
             // In a section card: a divider below, no plate of its own.
             line
@@ -35436,6 +35922,13 @@ private struct SettingsSwatchRow: View {
     @Environment(\.settingsInCard) private var inCard
 
     var body: some View {
+        row.phoneSetting {
+            .init(kind: .colors, title: title ?? "", subtitle: subtitle, picked: selection, options: swatches.map { .init(id: $0.id, name: $0.label, color: $0.color.phoneHex) }, act: { selection = $0 })
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         if inCard, let title {
             VStack(alignment: .leading, spacing: 16) {
                 SettingsRowText(title: title, subtitle: subtitle)
@@ -35484,6 +35977,13 @@ struct SettingsAppIconRow: View {
     @FocusState private var focusedIcon: String?
 
     var body: some View {
+        row.phoneSetting {
+            .init(kind: .icons, title: title, subtitle: subtitle, picked: selection, options: NuvioAppIcon.allCases.map { .init(id: $0.rawValue, name: $0.label, asset: $0.previewImageName) }, act: { selection = $0 })
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         VStack(alignment: .leading, spacing: 16) {
             SettingsRowText(title: title, subtitle: subtitle)
             HStack(spacing: 22) {
@@ -35698,6 +36198,13 @@ private struct SettingsRowText: View {
     var subtitleLineLimit: Int = 2
 
     var body: some View {
+        row.phoneSetting {
+            .init(kind: .action, title: title, subtitle: subtitle)
+        }
+    }
+
+    @ViewBuilder
+    private var row: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.appFont(size: 22, weight: .semibold))
