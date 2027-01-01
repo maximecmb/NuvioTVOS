@@ -16332,8 +16332,8 @@ private struct TvStreamPickerOverlay: View {
         list.isChanged = filterOptionsActive
 
         list.style = style
-        if pickerSortOption == .recommended, let lastPlayedSourceStream, let lastPlayedSourceRowFocusID {
-            list.cards = [card(lastPlayedSourceStream, lastPlayedSourceRowFocusID)]
+        if let lastPlayedSourceStream, let pinnedLastPlayedRowFocusID {
+            list.cards = [card(lastPlayedSourceStream, pinnedLastPlayedRowFocusID)]
         }
         let first = list.cards.count
         list.cards += page.rows.map { card($0.stream, $0.focusID) }
@@ -16456,7 +16456,7 @@ private struct TvStreamPickerOverlay: View {
                 page: hasPendingListUpdate
                     ? StreamPickerListBuilder.sourceRowsPage(
                         streams: heldStreams, rowFocusIDs: heldRowFocusIDs,
-                        excludedRowFocusID: pickerSortOption == .recommended ? lastPlayedSourceRowFocusID : nil,
+                        excludedRowFocusID: pinnedLastPlayedRowFocusID,
                         limit: visibleStreamLimit, makeRow: TvStreamPickerRow.init
                     )
                     : page,
