@@ -10525,7 +10525,9 @@ struct TVHomeView: View {
                             }
                         }
                 } else if let errorMessage, catalogErrorPlacement == .page {
-                    TVErrorView(message: errorMessage, onRetry: retryCatalogs)
+                    TVErrorView(
+                        message: errorMessage, asksForFocus: store.emptyHomeFailure == nil, onRetry: retryCatalogs
+                    )
                 } else {
                     // Header Hero Meta block (static, outside the rows). Folder
                     // focus swaps poster meta for emoji + folder title (browse-style).
@@ -13248,6 +13250,7 @@ struct TVHomeView: View {
         let hasOnlyLoadingPlaceholders = homeLayout == "Grid View"
             && store.sections.allSatisfy(\.isLoadingPlaceholder)
         return isLoading
+            && errorMessage == nil
             && (store.sections.isEmpty || hasOnlyLoadingPlaceholders)
             && continueWatching.isEmpty
             && profileGateStartupFocusTarget == nil
@@ -13257,16 +13260,19 @@ struct TVHomeView: View {
         TVHomeCatalogErrorPlacement.placement(
             hasError: errorMessage != nil,
             hasFocusTarget: profileGateStartupFocusTarget != nil,
-            isRetrying: store.isMainCatalogLoadRunning
+            // Nothing is said above the rows of catalogs the viewer took off Home.
+            isRetrying: store.isMainCatalogLoadRunning || store.isAskingForOtherRows
+                || (store.emptyHomeFailure != nil && !showsAddonCatalogRows)
         )
     }
 
     private func retryCatalogs() {
-        // With a collection row on Home, the store counts a failed load as done.
-        let forceReload = catalogErrorPlacement == .aboveRows
+        // With a collection row on Home, or rows that failed after their add-on was read, the
+        // store counts a failed load as done.
         homeReloadTask?.cancel()
+        store.stopMainCatalogLoad()
         homeReloadTask = Task { @MainActor in
-            await loadWithAutomaticRetry(for: contentIdentity, forceReload: forceReload)
+            await loadWithAutomaticRetry(for: contentIdentity, forceReload: true)
         }
     }
 
@@ -15626,7 +15632,8 @@ struct TVHomeView: View {
 
         lastLoadedInputSignature = inputSignature
         isLoading = true
-        errorMessage = nil
+        // A load that already shows its error goes on with it.
+        errorMessage = store.isMainCatalogLoadRunning ? store.mainCatalogErrorMessage : nil
         await store.loadMainCatalog(
             for: key,
             forceReload: forceReload,
@@ -20284,7 +20291,7 @@ final class TVHomeStore: ObservableObject {
     private enum DeferredCatalogPreparationResult: Sendable {
         case success(page: CatalogPage, section: TVHomeSection)
         case empty
-        case failure
+        case failure(Error)
     }
 
     struct MainHomePublicationResult: Sendable {
@@ -20347,6 +20354,9 @@ final class TVHomeStore: ObservableObject {
     private var deferredAddonRowOrder: [String] = []
     private var deferredReadyRowsByID: [String: TVHomeSection] = [:]
     private var deferredFailedIDs: Set<String> = []
+    /// Why Home has no catalog row yet: the last one that failed, until a row comes.
+    private(set) var emptyHomeFailure: Error?
+    private var emptyHomeFailureTask: Task<Void, Never>?
     private var deferredQueue: [String] = []
     private var queuedDeferredIDs: Set<String> = []
     private var initialDeferredIDs: Set<String> = []
@@ -20370,6 +20380,9 @@ final class TVHomeStore: ObservableObject {
 
     init(mainCatalogRepository: CinemetaCatalogRepository = CinemetaCatalogRepository()) {
         self.mainCatalogRepository = mainCatalogRepository
+        mainCatalogRepository.onHomeCatalogTimeout = { [weak self] error in
+            Task { @MainActor in self?.noteEmptyHomeFailure(error) }
+        }
     }
 
     func isLoaded(for identity: TVHomeContentIdentity) -> Bool {
@@ -20378,6 +20391,9 @@ final class TVHomeStore: ObservableObject {
 
     /// True from the first attempt to the last, the waits between two attempts included.
     var isMainCatalogLoadRunning: Bool { activeMainCatalogTask != nil }
+
+    /// Home has no catalog row, one failed, and others may still come.
+    var isAskingForOtherRows: Bool { emptyHomeFailure != nil && !activeDeferredRequestsByID.isEmpty }
 
     func isLoading(for identity: TVHomeContentIdentity) -> Bool {
         loadingContentIdentity == identity || (mainCatalogIsLoading && activeMainCatalogKey?.identity == identity)
@@ -20496,6 +20512,14 @@ final class TVHomeStore: ObservableObject {
 
     /// Settings offers this many Home catalogs for the shelf.
     static let topShelfCatalogRowLimit = 30
+
+    /// Retry on an error shown while the load still runs: the next load starts over, and does
+    /// not wait for this one.
+    @MainActor
+    func stopMainCatalogLoad() {
+        activeMainCatalogTask?.cancel()
+        activeMainCatalogTask = nil
+    }
 
     @MainActor
     func loadMainCatalog(
@@ -20653,7 +20677,7 @@ final class TVHomeStore: ObservableObject {
         let identity = key.identity
         let generation = beginLoad(for: identity)
         mainCatalogIsLoading = true
-        mainCatalogErrorMessage = nil
+        if emptyHomeFailure == nil { mainCatalogErrorMessage = nil }
         deferredDiscoveryComplete = false
         hasSeenViewportCatalogs = false
 
@@ -20844,7 +20868,11 @@ final class TVHomeStore: ObservableObject {
             }
             finishLoad(generation, for: identity, catalogInputSignature: key.catalogInputSignature)
             completedMainCatalogKey = key
-            mainCatalogErrorMessage = nil
+            if let emptyHomeFailure {
+                noteEmptyHomeFailure(emptyHomeFailure)
+            } else {
+                mainCatalogErrorMessage = nil
+            }
             mainCatalogIsLoading = false
         } catch is CancellationError {
             guard isCurrentMainCatalogRequest(key: key, requestGeneration: requestGeneration),
@@ -20856,7 +20884,7 @@ final class TVHomeStore: ObservableObject {
             guard isCurrentMainCatalogRequest(key: key, requestGeneration: requestGeneration),
                   isCurrentLoad(generation, for: identity) else { return }
             clearMainLoadingPlaceholders()
-            mainCatalogErrorMessage = error.localizedDescription
+            mainCatalogErrorMessage = (emptyHomeFailure ?? error).localizedDescription
             if receivedCatalogUpdate || !collectionSections.isEmpty || !plexCollectionSections.isEmpty {
                 finishLoad(generation, for: identity, catalogInputSignature: key.catalogInputSignature)
                 completedMainCatalogKey = key
@@ -21058,7 +21086,7 @@ final class TVHomeStore: ObservableObject {
         let section = request.section
         guard isNetworkCatalogPosition(section),
               let contentType = section.contentType,
-              let catalogId = section.catalogId else { return .failure }
+              let catalogId = section.catalogId else { return .failure(URLError(.badURL)) }
         do {
             let page = try await repository.browseCatalog(
                 addonId: section.addonId,
@@ -21071,7 +21099,7 @@ final class TVHomeStore: ObservableObject {
             guard !page.items.isEmpty else {
                 return .empty
             }
-            guard isEligibleDeferredCatalogRow(section) else { return .failure }
+            guard isEligibleDeferredCatalogRow(section) else { return .failure(URLError(.badURL)) }
             let posterShape = section.posterShape ?? previousPosterShape
             let preparedSection = TVHomeSection(
                 id: section.id,
@@ -21090,7 +21118,7 @@ final class TVHomeStore: ObservableObject {
             )
             return .success(page: page, section: preparedSection)
         } catch {
-            return .failure
+            return .failure(error)
         }
     }
 
@@ -21137,6 +21165,12 @@ final class TVHomeStore: ObservableObject {
             switch request.purpose {
             case .viewport:
                 failDeferredCatalogRow(request.section.id)
+                askForNextRowOfAnEmptyHome()
+                if case .failure(let error) = result {
+                    noteEmptyHomeFailure(error)
+                } else if let emptyHomeFailure {
+                    noteEmptyHomeFailure(emptyHomeFailure)
+                }
             case .automaticRefresh:
                 break
             }
@@ -21322,6 +21356,53 @@ final class TVHomeStore: ObservableObject {
         scheduleDeferredPublication(immediate: deferredViewportWantedIDs.contains(sectionID))
     }
 
+    private var hasCatalogRow: Bool {
+        !deferredReadyRowsByID.isEmpty
+            || sections.contains { !$0.isCollectionRow && !$0.isLoadingPlaceholder && !$0.items.isEmpty }
+    }
+
+    /// Only the first rows are asked for at launch. When they bring nothing, the next one is,
+    /// from an add-on that is not busy first: one that hangs does not hold up the others.
+    @MainActor
+    private func askForNextRowOfAnEmptyHome() {
+        guard !hasCatalogRow else { return }
+        let waiting = sections.filter {
+            deferredAddonRowsByID[$0.id] != nil && !queuedDeferredIDs.contains($0.id)
+                && activeDeferredRequestsByID[$0.id] == nil
+        }
+        guard let next = waiting.first(where: { activeDeferredHosts[Self.deferredHost(for: $0)] == nil })
+            ?? waiting.first else { return }
+        enqueueDeferredCatalogRows([next.id], prioritizeFirst: false)
+    }
+
+    /// A row that fails only leaves the page: with no other row, Home stayed empty and nothing
+    /// could take focus. The error shows once they have all failed, or once one used up the
+    /// add-on's time: the others wait for their turn, and can take as long each. They are still
+    /// asked for, and the first that comes replaces the error.
+    @MainActor
+    private func noteEmptyHomeFailure(_ error: Error) {
+        guard currentMainCatalogKey != nil, !hasCatalogRow else { return }
+        if (emptyHomeFailure as? URLError)?.code != .timedOut { emptyHomeFailure = error }
+        guard emptyHomeFailureTask == nil else { return }
+        emptyHomeFailureTask = Task { @MainActor [weak self] in
+            // The next row may be about to answer: no error for an instant.
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, !Task.isCancelled else { return }
+            self.emptyHomeFailureTask = nil
+            guard let failure = self.emptyHomeFailure, !self.hasCatalogRow,
+                  (failure as? URLError)?.code == .timedOut
+                    || !(self.isAskingForOtherRows || self.isMainCatalogLoadRunning) else { return }
+            self.mainCatalogErrorMessage = failure.localizedDescription
+        }
+    }
+
+    @MainActor
+    private func clearEmptyHomeFailure() {
+        emptyHomeFailureTask?.cancel()
+        emptyHomeFailureTask = nil
+        emptyHomeFailure = nil
+    }
+
     @MainActor
     private func finishDeferredCatalogRequest(sectionID: String, host: String, token: UUID) {
         guard let request = activeDeferredRequestsByID[sectionID],
@@ -21420,6 +21501,7 @@ final class TVHomeStore: ObservableObject {
             deferredViewportWantedIDs.removeAll()
             deferredDiscoveryComplete = false
             hasSeenViewportCatalogs = false
+            clearEmptyHomeFailure()
         }
     }
 
@@ -21557,6 +21639,10 @@ final class TVHomeStore: ObservableObject {
         }
         if let newHero = result.hero, hero?.id != newHero.id {
             hero = newHero
+        }
+        if emptyHomeFailure != nil, hasCatalogRow {
+            clearEmptyHomeFailure()
+            mainCatalogErrorMessage = nil
         }
         mainHomePublicationNeedsFocusSeed = result.wasEmpty && resetFocusIfEmpty
         mainHomePublicationRevision &+= 1
@@ -24197,6 +24283,8 @@ private struct TVLoadingView: View {
 
 private struct TVErrorView: View {
     let message: String
+    /// Off when the error can come seconds after Home did: the viewer may be in the sidebar.
+    let asksForFocus: Bool
     let onRetry: () -> Void
     @FocusState private var retryFocused: Bool
 
@@ -24220,7 +24308,12 @@ private struct TVErrorView: View {
         // stayed unreachable.
         .focusSection()
         .defaultFocusIfAvailable($retryFocused, enabled: true, priority: .userInitiated)
-        .onAppear { retryFocused = true }
+        .onAppear {
+            let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+            if asksForFocus || window.flatMap({ UIFocusSystem.focusSystem(for: $0)?.focusedItem }) == nil {
+                retryFocused = true
+            }
+        }
     }
 }
 
