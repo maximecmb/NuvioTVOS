@@ -1340,6 +1340,7 @@ final class MPVPlayerViewController: UIViewController, PlaybackEngineControlling
     /// has read: not the film's length until it has read all of it.
     private let entryWithoutLength = OSAllocatedUnfairLock<Int64?>(initialState: nil)
     private var entryReadToItsEnd: Int64?
+    var tellsItsLength: Bool { entryWithoutLength.withLock { $0 } == nil && lastSubmittedLoadRequest?.isLiveStream != true }
     /// What was known of the length when the same file had to be opened again.
     private var lengthBeforeReloadMs: Int64 = 0
     private var lengthIsEstimate: Bool {

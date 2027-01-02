@@ -232,7 +232,7 @@ extension PlayerView {
     /// Leaves the player once playback has ended, unless post-play holds it
     /// or a next episode can still be played from here.
     func finishIfPlaybackEnded() {
-        guard viewModel.status == .ended,
+        guard viewModel.hasEnded,
               !didHandleFinished,
               !viewModel.isAdvancingEpisode,
               !viewModel.hasPlayableNextEpisode,
@@ -260,6 +260,9 @@ extension PlayerView {
             .onChange(of: viewModel.status) { _, _ in
                 syncPlaybackWakeLock()
                 reportPlaybackStartedIfReady()
+                finishIfPlaybackEnded()
+            }
+            .onChange(of: viewModel.hasPlayedToEnd) { _, _ in
                 finishIfPlaybackEnded()
             }
             // Post-play can hold the player at the end while its

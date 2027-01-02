@@ -1,8 +1,8 @@
 import Foundation
 
 /// MPV keep-open retains the file at EOF, so END_FILE need not be emitted.
-/// This probe is only for full-screen trailers; it never changes the engine's
-/// completion flags or the rules used for watched/progress tracking.
+/// This probe is only for what follows a full-screen trailer or a title; it never changes
+/// the engine's completion flags or the rules used for watched/progress tracking.
 struct TrailerEndConfirmation {
     private struct Candidate {
         let generation: UInt64
@@ -17,7 +17,7 @@ struct TrailerEndConfirmation {
     }
 
     mutating func observe(
-        isTrailer: Bool,
+        isAwaited: Bool,
         usesMPV: Bool,
         reachedEOF: Bool,
         isStable: Bool,
@@ -27,7 +27,7 @@ struct TrailerEndConfirmation {
         uptime: TimeInterval
     ) -> Bool {
         // EOF is mandatory. Being paused or merely near the end is insufficient.
-        guard isTrailer, usesMPV, reachedEOF, isStable,
+        guard isAwaited, usesMPV, reachedEOF, isStable,
               position.isFinite, duration.isFinite, uptime.isFinite,
               duration > 0, position >= 0, uptime >= 0,
               abs(duration - position) <= 1 else {

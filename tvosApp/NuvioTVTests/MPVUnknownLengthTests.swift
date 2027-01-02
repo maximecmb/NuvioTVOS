@@ -25,7 +25,7 @@ final class MPVUnknownLengthTests: XCTestCase {
     /// Plays `file` with mpv, for `title`, until `condition` holds. As an action, nothing is saved in the
     /// profile, and an expired link is not looked for. `afterAether`: AetherEngine gave the file up to mpv.
     private func play(_ file: Data, as title: NuvioMeta = tenMinutes, isLiveStream: Bool = false, isAction: Bool = false,
-                      afterAether: Bool = false,
+                      afterAether: Bool = false, resumeFrom: Double? = nil,
                       until condition: @MainActor (MPVPlayerViewController, PlayerViewModel) -> Bool) async throws -> Bool {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("mpv-length-\(UUID().uuidString).mkv")
         try file.write(to: url)
@@ -34,7 +34,7 @@ final class MPVUnknownLengthTests: XCTestCase {
             loadDispatcher: { _, _, _ in }
         )
         let model = PlayerViewModel(sessionCoordinator: coordinator)
-        model.load(url: url, meta: title, subtitle: "", resumeFrom: nil, isActionPlaybackSession: isAction)
+        model.load(url: url, meta: title, subtitle: "", resumeFrom: resumeFrom, isActionPlaybackSession: isAction)
         if afterAether { coordinator.handoffToMPV(reason: "Test", resumeSeconds: 0) }
         let controller = coordinator.mpvController
         let window = UIWindow(frame: UIScreen.main.bounds)
@@ -107,6 +107,95 @@ final class MPVUnknownLengthTests: XCTestCase {
             return length != nil
         }
         XCTAssertEqual(length, 595_000, "Step \(step)")
+    }
+
+    /// Plays the last seconds of `file`, and says what the player did until mpv has stopped there for a while.
+    /// `during` is called at each reading, with the seconds since mpv stopped.
+    private func end(of file: Data, isSeries: Bool = false, isLiveStream: Bool = false, autoPlayNext: Bool = true,
+                     keptAt place: Double? = nil, from start: Int64 = 590_000,
+                     during: @MainActor (PlayerViewModel, Double?) -> Void = { _, _ in })
+        async throws -> (mpvStopped: Bool, confirmed: Bool, advanced: Bool) {
+        let title = NuvioMeta(id: filmInItsOwnProfile().id, name: "Title", type: isSeries ? "series" : "movie")
+        let episodes = (1...2).map {
+            NuvioVideo(id: "\(title.id):1:\($0)", title: "", season: 1, episode: $0, released: "2012-03-03T00:00:00.000Z")
+        }
+        var hasJumped = false, stopped: Date?, confirmed = false, advanced = false
+        _ = try await play(file, as: title, isLiveStream: isLiveStream, resumeFrom: place) { controller, model in
+            if !hasJumped, controller.isPlayerPlaying, !controller.isPlayerLoading, controller.hasCoherentTimeSample {
+                if isSeries {
+                    model.configureNextEpisode(episodes: episodes, current: episodes[0], autoPlayEnabled: autoPlayNext,
+                                               autoPlayCountdownSeconds: 1,
+                                               resolver: { _, _ in try? await Task.sleep(nanoseconds: 3_000_000_000); return nil })
+                }
+                controller.seekToMs(start, exact: true)
+                hasJumped = true
+            }
+            guard hasJumped else { return false }
+            if controller.isAtEndOfFile { stopped = stopped ?? Date() }
+            let since = stopped.map { Date().timeIntervalSince($0) }
+            during(model, since)
+            confirmed = confirmed || model.hasPlayedToEnd
+            advanced = advanced || model.isAdvancingEpisode
+            return (since ?? 0) > 2.5
+        }
+        return (stopped != nil, confirmed, advanced)
+    }
+
+    func testAtItsEndAnEpisodeStartsTheNextOne() async throws {
+        let end = try await end(of: Self.film(.told(595)), isSeries: true)
+        XCTAssertTrue(end.advanced)
+    }
+
+    func testAFilmPlayedToItsLengthHasEnded() async throws {
+        let end = try await end(of: Self.film(.told(595))) { model, since in
+            guard since ?? 0 > 1.5 else { return }
+            XCTAssertEqual(model.status, .paused, "As the clock and the seeks see it")
+            XCTAssertFalse(model.showControls, "Over the recommendations")
+        }
+        XCTAssertTrue(end.confirmed)
+    }
+
+    func testWithoutAutoPlayTheViewerCanGoBackFromTheEnd() async throws {
+        var isScrubbing = false
+        let end = try await end(of: Self.film(.told(595)), isSeries: true, autoPlayNext: false) { model, since in
+            guard since ?? 0 > 1, !isScrubbing else { return }
+            XCTAssertTrue(model.showNextEpisodeCard && model.showControls)
+            model.remoteTouchBegan()
+            for dx in [-60.0, -110] { model.remoteTouchMoved(dx: dx, dy: 0) }
+            isScrubbing = model.isScrubbing
+        }
+        XCTAssertTrue(isScrubbing)
+        XCTAssertFalse(end.advanced)
+    }
+
+    func testLeftHeldAcrossTheEndGoesBack() async throws {
+        var isHeld = false, wasHeld = false
+        let end = try await end(of: Self.film(.told(595)), isSeries: true, from: 584_000) { model, since in
+            if !wasHeld, since == nil, model.status == .playing, model.clock.position > 588 {
+                model.beginRepeatingSkipBackward()
+                (isHeld, wasHeld) = (true, true)
+            } else if isHeld, since ?? 0 > 1.5 {
+                model.stopRepeatingSkip()
+                isHeld = false
+            }
+        }
+        XCTAssertTrue(wasHeld && !isHeld)
+        XCTAssertFalse(end.advanced)
+    }
+
+    /// mpv stops there too. The player waits, as before: Play goes on from there, or the viewer goes back.
+    func testWhatIsNotAnEnd() async throws {
+        let (film, withoutLength) = try (Self.film(.told(595)), Self.film(.none))
+        for (name, file, isLiveStream, place) in [
+            ("cut half way", film.prefix(film.count / 2), false, nil), ("live", film, true, nil),
+            ("cut, no length", withoutLength.prefix(film.count / 2), false, nil),
+            ("four seconds missing", try Self.film(.told(599)), false, nil),
+            ("a place kept in a longer cut", film, false, 620)
+        ] as [(String, Data, Bool, Double?)] {
+            let end = try await end(of: file, isLiveStream: isLiveStream, keptAt: place)
+            XCTAssertTrue(end.mpvStopped, name)
+            XCTAssertFalse(end.confirmed, name)
+        }
     }
 
     /// Just after a jump mpv still gives the old time. Read then, it made the app take the end for a false one

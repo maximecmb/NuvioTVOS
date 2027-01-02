@@ -11,7 +11,7 @@ final class TrailerEndConfirmationTests: XCTestCase {
         generation: UInt64 = 1
     ) -> Bool {
         probe.observe(
-            isTrailer: isTrailer, usesMPV: usesMPV,
+            isAwaited: isTrailer, usesMPV: usesMPV,
             reachedEOF: eof, isStable: stable,
             position: position, duration: duration,
             loadGeneration: generation, uptime: uptime

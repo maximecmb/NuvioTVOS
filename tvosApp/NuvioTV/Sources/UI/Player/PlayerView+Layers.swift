@@ -156,7 +156,7 @@ extension PlayerView {
     var isPostPlayMiniPlayerFinished: Bool {
         viewModel.postPlayState.isVisible
             && !viewModel.postPlayState.isTrailerPlaying
-            && viewModel.status == .ended
+            && viewModel.hasEnded
     }
 
     @ViewBuilder

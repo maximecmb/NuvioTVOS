@@ -752,6 +752,15 @@ class PlayerViewModel: ObservableObject {
         isTrailerPlaybackSession || isActionPlaybackSession
     }
     private var trailerEndConfirmation = TrailerEndConfirmation()
+    private var titleEndConfirmation = TrailerEndConfirmation()
+    /// MPV waits on its last picture and never says that it ended. Only what follows a title reads this (the
+    /// next episode, the title's page, the recommendations): for all else the player is paused there.
+    @Published private(set) var hasPlayedToEnd = false
+    /// The card still offers an episode that has aired or airs today: its controls stay on the last picture.
+    var hasEnded: Bool {
+        status == .ended || (hasPlayedToEnd && !hasPlayableNextEpisode
+            && !(nextEpisode.map { EpisodeReleasePolicy.isAiringToday($0.released) } ?? false))
+    }
     private var hasClearedDismissalsForCurrentPlaybackSession = false
     var activeMeta: NuvioMeta?
     var activeStreamURL: String?
@@ -2188,6 +2197,7 @@ class PlayerViewModel: ObservableObject {
         isTrailerPlaybackSession = isTrailerPlayback
         pausedForPostPlayTrailer = false
         trailerEndConfirmation.reset()
+        if hasPlayedToEnd { hasPlayedToEnd = false }
         isPlaybackDebugEnabled = ProfileSettings.current.bool(forKey: SettingsKey.playbackDebug)
         lastPlaybackDebugHUDRefreshUptime = 0
         PlaybackSpeedHistory.shared.reset()
@@ -3932,6 +3942,41 @@ class PlayerViewModel: ObservableObject {
         )
     }
 
+    /// The viewer keeps the hand on the last picture: a seek, or anything open over the video, puts the end off.
+    private func confirmMPVTitleEnd(_ c: PlaybackEngineControlling, loadGeneration: UInt64) -> Bool {
+        let hasPanelOpen = showSettingsPanel || sidePanel != nil || controlsAutoHideSuspended || isSkipMenuOpen
+            || marking != nil || showScenePanel || isSceneDetailVisible
+        let isSeeking = isScrubbing || isHoldingSeek || pendingSeekDelta != 0 || seekDebounceTask != nil
+        // A place kept in a longer cut opens this file near its end: the viewer has not watched up to there.
+        let isPastItsLength = (pendingResumeSeconds ?? 0) > max(time.duration - 5, 0)
+        return titleEndConfirmation.observe(
+            isAwaited: isTrackablePlayback && !isLiveStream && watchPartyPlayerBridge == nil
+                && playerController.tellsItsLength && !isPastItsLength,
+            usesMPV: true,
+            reachedEOF: c.isAtEndOfFile,
+            isStable: status == .paused && hasProducedMidFilePosition && c.hasCoherentTimeSample
+                && !isSeeking && !hasPanelOpen,
+            // Sound can outlast the picture. What was read tells it from a stream that was cut.
+            position: Double(max(c.positionMs, c.bufferedMs)) / 1000,
+            duration: Double(c.durationMs) / 1000,
+            loadGeneration: loadGeneration,
+            uptime: ProcessInfo.processInfo.systemUptime
+        )
+    }
+
+    private func startNextEpisodeAtTitleEnd() -> Bool {
+        guard time.duration >= 60, autoPlayNextEnabled, !isAutoPlayCancelled,
+              failedAutoAdvanceEpisodeId != nextEpisode?.id else { return false }
+        if shouldInterceptAutoAdvanceForStillWatching() {
+            presentStillWatchingPrompt()
+            return true
+        }
+        guard advance() else { return false }
+        consecutiveAutoPlayCount += 1
+        showControls = false
+        return true
+    }
+
     private func presentStillWatchingPrompt() {
         guard stillWatchingCountdown == nil else { return }
         clearNextEpisodeCard()
@@ -5149,7 +5194,7 @@ class PlayerViewModel: ObservableObject {
         }
 
         let confirmedTrailerEnd = trailerEndConfirmation.observe(
-            isTrailer: isStandalonePlaybackSession,
+            isAwaited: isStandalonePlaybackSession,
             usesMPV: sampledEngineKind == .mpv,
             reachedEOF: c.isAtEndOfFile,
             isStable: hasPresentedCurrentLoad && hasRenderedFirstFrame
@@ -5770,6 +5815,17 @@ class PlayerViewModel: ObservableObject {
             updateNextEpisodeState()
         }
 
+        let isAtItsEnd = sampledEngineKind == .mpv && confirmMPVTitleEnd(c, loadGeneration: sampledLoadGeneration)
+        if hasPlayedToEnd != isAtItsEnd {
+            hasPlayedToEnd = isAtItsEnd
+            if isAtItsEnd, startNextEpisodeAtTitleEnd() { return }
+            if isAtItsEnd, hasEnded {
+                // mpv's pause has just shown them: they would cover the recommendations.
+                cancelPauseOverlaySchedule()
+                showControls = false
+            }
+        }
+
         if !isStandalonePlaybackSession && !isLiveStream && watchPartyPlayerBridge == nil {
             let postPlayEnabled = ProfileSettings.current.object(forKey: SettingsKey.postPlayRecommendationsEnabled) as? Bool ?? true
             let hasBlockingOverlay = showSettingsPanel || marking != nil || showScenePanel || isSceneDetailVisible || sidePanel != nil || isScrubbing || showPauseOverlay
@@ -5780,7 +5836,7 @@ class PlayerViewModel: ObservableObject {
             postPlayController.updateTimeline(
                 position: time.current,
                 duration: time.duration,
-                isEnded: c.isPlayerEnded || status == .ended,
+                isEnded: c.isPlayerEnded || hasEnded,
                 isNextEpisodeResolved: isNextEpisodeMetadataResolved,
                 nextEpisodeHasAired: nextEpisode.map { EpisodeReleasePolicy.hasAired($0.released, in: seriesEpisodes) },
                 endingStartTime: endingStartTime,
