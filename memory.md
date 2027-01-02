@@ -112,8 +112,11 @@ duration. The polling loop could then use that value for progress bookkeeping.
   paused on return.
 - Freeze the saved position while MPV reattaches and seeks back to it. A failed
   restore is an error, never a completed watch.
-- Treat playback as ended only after an explicit MPV `END_FILE` EOF event, not
-  merely the `eof-reached` property, which may arrive before an error event.
+- Never treat playback as ended on the `eof-reached` property alone: it may arrive
+  before an error event. With `keep-open` MPV sends no `END_FILE` EOF event, so the
+  end is: MPV has paused on the last picture, without an error, after playing up to
+  the length the file tells. A live stream, a stream cut before its length and a
+  file that tells no length never end; nor does a sudden jump to the last picture.
 - Force saves use the last stable non-EOF sample. Invalid/zero time reads must
   not delete existing Continue Watching progress.
 

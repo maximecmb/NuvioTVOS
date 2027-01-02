@@ -191,6 +191,13 @@ enum MPVPlaybackLifecyclePolicy {
             && positionMs - previousMs > 30_000
     }
 
+    /// Played up to its length: not a stream that was cut, nor the last picture MPV can show for a moment in
+    /// the middle of a file. That picture comes a little before the length the file tells.
+    static func isAtItsLength(durationMs: Int64?, positionMs: Int64?, previousPositionMs: Int64?) -> Bool {
+        guard let durationMs, let positionMs, let previousPositionMs else { return false }
+        return min(positionMs, previousPositionMs) >= durationMs - 5_000
+    }
+
     static func shouldReloadStreamInsteadOfSeek(
         sawMediaServicesReset: Bool,
         hasError: Bool,
@@ -3164,8 +3171,17 @@ final class MPVPlayerViewController: UIViewController, PlaybackEngineControlling
             postWakePlayVerifyWorkItem?.cancel()
             postWakePlayVerifyWorkItem = nil
         }
-        // Accept completion only after MPV's END_FILE event explicitly reports
-        // EOF. The eof-reached property can race ahead of an END_FILE error.
+        // The eof-reached property alone is no proof of the end: it can race ahead of an error.
+        // With keep-open no END_FILE follows it: mpv pauses by itself on the last picture. It does so
+        // where a stream was cut too, which only a file that tells its length can show.
+        setCleanEndState(eofReached && paused && !seeking
+            && lastSubmittedLoadRequest?.isLiveStream != true
+            && entryWithoutLength.withLock { $0 } == nil
+            && MPVPlaybackLifecyclePolicy.isAtItsLength(
+                durationMs: milliseconds(from: duration),
+                positionMs: milliseconds(from: position),
+                previousPositionMs: lastVerifiedPositionMs
+            ))
         isPlayerEnded = eofReached
             && didReachCleanEndOfFile
             && currentErrorMessage.isEmpty

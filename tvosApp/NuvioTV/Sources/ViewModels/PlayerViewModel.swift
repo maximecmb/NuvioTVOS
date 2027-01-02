@@ -621,6 +621,9 @@ class PlayerViewModel: ObservableObject {
     private var advanceGeneration: UInt64 = 0
     private var lastAdvancedEpisodeId: String? = nil
     private var failedAutoAdvanceEpisodeId: String? = nil
+    /// What is done once per end: the player is read four times a second while it stays there.
+    private var didSaveEnd = false
+    private var didOfferNextEpisodeAtEnd = false
     private var autoHiddenNextEpisodeCard = false
     private var nextEpisodeAutoHideDeadline: Date?
     private var nextEpisodeAutoPlayDeadline: Date?
@@ -3214,7 +3217,7 @@ class PlayerViewModel: ObservableObject {
               !isAdvancingEpisode,
               !isAwaitingStreamStart,
               hasRenderedFirstFrame,
-              status == .playing || status == .paused,
+              status == .playing || status == .paused || (status == .ended && activeEngineKind == .mpv),
               time.duration >= 60,
               !postPlayState.isVisible,
               !showSettingsPanel,
@@ -5716,6 +5719,10 @@ class PlayerViewModel: ObservableObject {
             }
         }
 
+        if !c.isPlayerEnded {
+            didSaveEnd = false
+            didOfferNextEpisodeAtEnd = false
+        }
         if c.isPlayerEnded {
             // Only a genuine watch-through counts. A stream that dies early
             // (expired link, decode error) also reports "ended", and that must
@@ -5729,7 +5736,8 @@ class PlayerViewModel: ObservableObject {
                !isSwitchingSource, !isReloadingStream, !isFailingOver,
                time.duration >= 60, time.current / time.duration >= 0.85 {
                 markWatchedIfNeeded()
-                if !usesTraktProgress {
+                if !usesTraktProgress, !didSaveEnd {
+                    didSaveEnd = true
                     // Retire the episode that just finished. This keeps a
                     // completed row in the ledger, which is what produces the
                     // Next Up card below — and what lets a later season still
@@ -5764,6 +5772,14 @@ class PlayerViewModel: ObservableObject {
                     }
                     return
                 }
+            }
+            // Nothing follows by itself: with MPV the viewer finds the controls and the Next Episode card.
+            if sampledEngineKind == .mpv, hasPlayableNextEpisode {
+                if !didOfferNextEpisodeAtEnd {
+                    didOfferNextEpisodeAtEnd = true
+                    revealControls()
+                }
+                updateNextEpisodeState()
             }
         } else if !isLiveStream {
             saveProgressIfNeeded()
