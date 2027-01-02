@@ -25,7 +25,7 @@ final class MPVUnknownLengthTests: XCTestCase {
     /// Plays `file` with mpv, for `title`, until `condition` holds. As an action, nothing is saved in the
     /// profile, and an expired link is not looked for. `afterAether`: AetherEngine gave the file up to mpv.
     private func play(_ file: Data, as title: NuvioMeta = tenMinutes, isLiveStream: Bool = false, isAction: Bool = false,
-                      afterAether: Bool = false, resumeFrom: Double? = nil,
+                      afterAether: Bool = false, resumeFrom: Double? = nil, postPlay: PostPlayRecommendationController? = nil,
                       until condition: @MainActor (MPVPlayerViewController, PlayerViewModel) -> Bool) async throws -> Bool {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("mpv-length-\(UUID().uuidString).mkv")
         try file.write(to: url)
@@ -33,7 +33,7 @@ final class MPVUnknownLengthTests: XCTestCase {
             engineSettingProvider: { afterAether ? "AetherEngine" : "MPVKit" },
             loadDispatcher: { _, _, _ in }
         )
-        let model = PlayerViewModel(sessionCoordinator: coordinator)
+        let model = PlayerViewModel(sessionCoordinator: coordinator, postPlayController: postPlay)
         model.load(url: url, meta: title, subtitle: "", resumeFrom: resumeFrom, isActionPlaybackSession: isAction)
         if afterAether { coordinator.handoffToMPV(reason: "Test", resumeSeconds: 0) }
         let controller = coordinator.mpvController
@@ -113,14 +113,15 @@ final class MPVUnknownLengthTests: XCTestCase {
     /// `during` is called at each reading, with the seconds since mpv stopped.
     private func end(of file: Data, isSeries: Bool = false, isLiveStream: Bool = false, autoPlayNext: Bool = true,
                      keptAt place: Double? = nil, from start: Int64 = 590_000,
+                     postPlay: PostPlayRecommendationController? = nil, released: String = "2012-03-03T00:00:00.000Z",
                      during: @MainActor (PlayerViewModel, Double?) -> Void = { _, _ in })
         async throws -> (mpvStopped: Bool, confirmed: Bool, advanced: Bool) {
         let title = NuvioMeta(id: filmInItsOwnProfile().id, name: "Title", type: isSeries ? "series" : "movie")
         let episodes = (1...2).map {
-            NuvioVideo(id: "\(title.id):1:\($0)", title: "", season: 1, episode: $0, released: "2012-03-03T00:00:00.000Z")
+            NuvioVideo(id: "\(title.id):1:\($0)", title: "", season: 1, episode: $0, released: released)
         }
         var hasJumped = false, stopped: Date?, confirmed = false, advanced = false
-        _ = try await play(file, as: title, isLiveStream: isLiveStream, resumeFrom: place) { controller, model in
+        _ = try await play(file, as: title, isLiveStream: isLiveStream, resumeFrom: place, postPlay: postPlay) { controller, model in
             if !hasJumped, controller.isPlayerPlaying, !controller.isPlayerLoading, controller.hasCoherentTimeSample {
                 if isSeries {
                     model.configureNextEpisode(episodes: episodes, current: episodes[0], autoPlayEnabled: autoPlayNext,
@@ -196,6 +197,49 @@ final class MPVUnknownLengthTests: XCTestCase {
             XCTAssertTrue(end.mpvStopped, name)
             XCTAssertFalse(end.confirmed, name)
         }
+    }
+
+    func testAnOpenPanelPutsTheEndOff() async throws {
+        let end = try await end(of: Self.film(.told(595)), isSeries: true) { model, since in
+            let isOpen = since ?? 0 < 1
+            if isOpen { XCTAssertFalse(model.isAdvancingEpisode) }
+            if model.showSettingsPanel != isOpen { model.showSettingsPanel = isOpen }
+        }
+        XCTAssertTrue(end.advanced, "Once it is closed")
+    }
+
+    func testAWatchPartyIsNotOverForThePlayerAtItsEnd() async throws {
+        var sample: WatchPartyPlayerSample?
+        let end = try await end(of: Self.film(.told(595))) { model, _ in
+            _ = try? model.attachWatchPartyPlayerBridge(isCurrent: { true }).onSample = { sample = $0 }
+        }
+        XCTAssertFalse(end.confirmed)
+        XCTAssertTrue(sample?.coherent == true && sample?.loading == false)
+    }
+
+    /// The card starts it on demand.
+    func testAnEpisodeThatAirsTodayIsStillOfferedAtTheEnd() async throws {
+        let today = Date().formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        var isOffered = false
+        let end = try await end(of: Self.film(.told(595)), isSeries: true, autoPlayNext: false, released: today) { model, _ in
+            isOffered = !model.hasEnded && model.showNextEpisodeCard && model.showControls
+        }
+        XCTAssertTrue(end.confirmed && isOffered)
+    }
+
+    func testTheRecommendationsTakeTheScreenAtTheEndOfAFilm() async throws {
+        let related = RelatedTitle(id: "tt1", type: "movie", name: "Next", posterURL: nil, year: nil, rating: nil, overview: nil, backdropURL: nil)
+        let postPlay = PostPlayRecommendationController(
+            candidatesFetcher: { _ in [related] },
+            candidateResolver: { PostPlayRecommendation(id: $0.id, contentType: $0.type, title: $0.name) },
+            trailerResolver: { _ in nil }
+        )
+        var isShown = false
+        _ = try await end(of: Self.film(.told(595)), postPlay: postPlay) { model, since in
+            if model.postPlayState.isVisible { XCTAssertNotNil(since, "Not before the end") }
+            isShown = model.postPlayState.isVisible && !model.showControls
+        }
+        XCTAssertTrue(isShown)
     }
 
     /// Just after a jump mpv still gives the old time. Read then, it made the app take the end for a false one
